@@ -1,4 +1,4 @@
-# 山海图鉴 · 东方美学趣味心理测试合集
+# 观己图鉴（GUANJI ATLAS）· 东方美学自我探索心理测试合集
 
 在线访问：[https://test.tynriclab.cv](https://test.tynriclab.cv)
 
@@ -27,7 +27,7 @@ private_codes/            # 本地明文卡密目录（已在 .gitignore 中排�
 
 ## 开通正式收款与自动发码（3 步上手）
 
-本项目适配个人免营业执照收款方案（支持 **爱发电 / 面包多 / 独角数卡等发卡平台**，微信 / 支付宝付款后自动发解锁码）：
+本项目适配个人免营业执照多渠道并行收款（支持 **小红书官方个人店 + 面包多 / 爱发电 / 发卡平台**，全平台卡密通兑）：
 
 1. **批量生成卡密**
    ```bash
@@ -35,12 +35,12 @@ private_codes/            # 本地明文卡密目录（已在 .gitignore 中排�
    node tools/generate_codes.mjs --count 1000 --prefix SH26
    ```
    运行后会生成：
-   - `private_codes/codes_*.txt`：纯明文卡密列表（已被 `.gitignore` 保护，绝不泄露到公开仓库），直接导入爱发电 / 面包多 / 发卡平台商品的「自动发货卡密库存」；
-   - `private_codes/codes_*.csv`：附带一键解锁链接 `https://test.tynriclab.cv/?code=SH26-XXXX-XXXX`，买家点击即可自动解锁；
+   - `private_codes/codes_*.txt`：纯明文卡密列表（已被 `.gitignore` 保护，绝不泄露到公开仓库），可分批导入小红书自动发货工具（如阿奇索）及面包多 / 爱发电商品的「自动发货卡密库存」；
+   - `private_codes/codes_*.csv`：附带一键解锁链接 `https://test.tynriclab.cv/?code=SH26-XXXX-XXXX`，微信/站外渠道买家点击即可自动解锁；
    - `site/data/code_hashes.json`：仅保存不可逆的 SHA-256 摘要，安全提交到仓库即可。
 
 2. **填写你的商品购买链接**
-   编辑 [`site/js/config.js`](site/js/config.js)，将你在爱发电 / 面包多 / 发卡平台创建好的 ¥0.99 商品链接填入 `channels[].url`，并更新 `supportContact` 客服联系方式。
+   编辑 [`site/js/config.js`](site/js/config.js)，将你在小红书店铺 / 面包多 / 爱发电创建好的 ¥0.99 商品链接填入 `channels[].url`，并更新 `supportContact` 客服联系方式。
 
 3. **推送自动上线**
    提交 `site/js/config.js` 与 `site/data/code_hashes.json` 到 `main` 分支，GitHub Actions 会自动将 `site/` 部署到 `https://test.tynriclab.cv`。

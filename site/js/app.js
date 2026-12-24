@@ -1,15 +1,16 @@
 /**
- * 山海图鉴 · 核心前端引擎 v2.0
+ * 观己图鉴（GUANJI ATLAS）· 核心前端引擎 v2.0
  * - 外部 JSON 按需懒加载（告别 30MB 单文件卡顿）
  * - 完整 URL Hash 路由（支持浏览器前进/后退）
- * - 正规内购渠道引导 + SHA-256 签名解锁码白名单 + 一键链接兑换 (?code=...)
+ * - 正规内购渠道引导（支持小红书店铺 + 微信支付渠道并行）+ SHA-256 签名解锁码白名单 + 一键链接兑换 (?code=...)
  * - 博物馆级高清分享海报与双人契合对比卡（内置真二维码）
  */
 (function () {
   'use strict';
 
   const CFG = window.SHANHAI_CONFIG || {
-    brandName: '山海图鉴',
+    brandName: '观己图鉴',
+    brandSubtitle: '观山海，亦观己',
     siteUrl: 'https://test.tynriclab.cv/',
     price: '0.99',
     originalPrice: '9.90',
@@ -734,7 +735,7 @@
     const n = done.size;
     const tp = totalProgress();
     const list = [
-      { icon: '初', name: '初入山海', desc: '完成任意 1 套测试', got: n >= 1 },
+      { icon: '初', name: '初见本我', desc: '完成任意 1 套测试', got: n >= 1 },
       { icon: '涉', name: '小有涉猎', desc: '完成 3 套不同测试', got: n >= 3 },
       { icon: '达', name: '测试达人', desc: '完成 5 套不同测试', got: n >= 5 },
       { icon: '宗', name: '图鉴宗师', desc: '完成 10 套不同测试', got: n >= 10 },
@@ -1395,7 +1396,7 @@
     ctx.textAlign = 'left';
     ctx.fillStyle = '#B3402A';
     ctx.font = 'bold 34px "Songti SC", "Noto Serif CJK SC", serif';
-    ctx.fillText('山海图鉴 · 东方趣味心理志', 228, footY + 58);
+    ctx.fillText('观己图鉴 · 观山海，亦观己', 228, footY + 58);
     ctx.fillStyle = '#6D6252';
     ctx.font = '25px "PingFang SC", "Noto Sans CJK SC", sans-serif';
     ctx.fillText('扫码测出你的专属图鉴 · 结果仅供娱乐', 228, footY + 104);
@@ -1414,7 +1415,7 @@
     ctx.fillStyle = '#B3402A';
     ctx.font = 'bold 36px "Songti SC", "Noto Serif CJK SC", serif';
     ctx.textAlign = 'center';
-    ctx.fillText('山海', 0, -6);
+    ctx.fillText('观己', 0, -6);
     ctx.fillText('图鉴', 0, 38);
     ctx.restore();
   }
@@ -1445,7 +1446,7 @@
     x.fillStyle = '#FFFDF9';
     x.font = 'bold 30px "Songti SC", "Noto Serif CJK SC", serif';
     x.textAlign = 'center';
-    x.fillText('山海图鉴', 162, 111);
+    x.fillText('观己图鉴', 162, 111);
 
     x.textAlign = 'right';
     x.fillStyle = '#766A59';
@@ -1555,7 +1556,7 @@
       const blob = await makeCardBlob();
       if (saveCardURL) URL.revokeObjectURL(saveCardURL);
       saveCardURL = URL.createObjectURL(blob);
-      const filename = safeExportFilename('shanhai', lastResult.testId, lastResult.resultKey);
+      const filename = safeExportFilename('guanji', lastResult.testId, lastResult.resultKey);
       $('saveimg').src = saveCardURL;
 
       if (/MicroMessenger/i.test(navigator.userAgent)) {
@@ -1659,7 +1660,7 @@
       x.fillStyle = '#FFFDF9';
       x.font = 'bold 30px "Songti SC", "Noto Serif CJK SC", serif';
       x.textAlign = 'center';
-      x.fillText('山海图鉴', 162, 107);
+      x.fillText('观己图鉴', 162, 107);
       x.fillStyle = '#1E1A15';
       x.font = 'bold 46px "Songti SC", "Noto Serif CJK SC", serif';
       x.fillText('双人契合对比', W / 2 + 80, 112);
@@ -1742,7 +1743,7 @@
 
       const a = document.createElement('a');
       a.href = compareURL;
-      a.download = 'shanhai-compare-card.png';
+      a.download = 'guanji-compare-card.png';
       document.body.appendChild(a);
       a.click();
       a.remove();

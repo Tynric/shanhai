@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 山海图鉴 · 批量解锁码生成与 SHA-256 哈希库构建工具
+ * 观己图鉴 · 批量解锁码生成与 SHA-256 哈希库构建工具
  *
  * 用法：
  *   node tools/generate_codes.mjs --count 1000 --prefix SH26
