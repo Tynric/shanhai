@@ -3,3 +3,10 @@ private_codes/
 *.secret.json
 .DS_Store
 node_modules/
+.env
+.env.local
+.dev.vars
+.data/
+.wrangler/
+*.sqlite
+*.sqlite-journal

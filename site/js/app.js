@@ -16,10 +16,8 @@
     price: '0.99',
     originalPrice: '9.90',
     currency: '¥',
-    codeSalt: 'shanhai-atlas-v2-2026',
-    legacyCodeHash: 509333456,
-    verifyEndpoint: '',
-    channels: [],
+    apiBase: '',
+    xhsShopUrl: '',
     supportContact: ''
   };
 
@@ -37,6 +35,9 @@
   let curSearch = '';
   let unlockedBeasts = new Set();
   let COL = { favs: [], records: [], unlocked: {}, freeId: null, paid: false, gender: null, unlockMeta: null };
+  let LEGACY_DEVICE_PAID = false;
+  let ACCOUNT = { loggedIn: false, username: '', unlocked: false, payConfigured: false };
+  let accountMode = 'login';
 
   let quizState = null;
   let lastResult = null;
@@ -105,6 +106,7 @@
       const savedCol = JSON.parse(localStorage.getItem('shanhai-collection-v1') || '{}');
       COL = Object.assign(COL, savedCol);
     } catch {}
+    LEGACY_DEVICE_PAID = !!COL.paid;
     try {
       const savedBeasts = JSON.parse(localStorage.getItem('shanhai-unlocked') || '[]');
       if (Array.isArray(savedBeasts)) unlockedBeasts = new Set(savedBeasts);
@@ -112,7 +114,81 @@
   }
 
   function saveCol() {
-    try { localStorage.setItem('shanhai-collection-v1', JSON.stringify(COL)); } catch {}
+    try {
+      const persisted = Object.assign({}, COL, {
+        paid: LEGACY_DEVICE_PAID,
+        unlockMeta: LEGACY_DEVICE_PAID ? COL.unlockMeta : null
+      });
+      localStorage.setItem('shanhai-collection-v1', JSON.stringify(persisted));
+    } catch {}
+  }
+
+  function apiUrl(path) {
+    return `${String(CFG.apiBase || '').replace(/\/$/, '')}${path}`;
+  }
+
+  async function api(path, options = {}) {
+    const res = await fetch(apiUrl(path), {
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+      ...options
+    });
+    let data = null;
+    try { data = await res.json(); } catch { data = null; }
+    return { res, data };
+  }
+
+  function applyAccountUnlock() {
+    COL.paid = LEGACY_DEVICE_PAID || !!ACCOUNT.unlocked;
+  }
+
+  async function refreshAccount() {
+    try {
+      const { data } = await api('/api/me', { method: 'GET' });
+      ACCOUNT = {
+        loggedIn: !!(data && data.loggedIn),
+        username: (data && data.username) || '',
+        unlocked: !!(data && data.unlocked),
+        payConfigured: !!(data && data.payConfigured)
+      };
+    } catch {
+      ACCOUNT = { loggedIn: false, username: '', unlocked: false, payConfigured: false };
+    }
+    applyAccountUnlock();
+    renderAccountBox();
+  }
+
+  function renderAccountBox() {
+    const status = $('accountStatus');
+    const fields = $('accountFields');
+    const loginBtn = $('loginBtn');
+    const registerBtn = $('registerBtn');
+    const logoutBtn = $('logoutBtn');
+    const tabs = $('accountTabs');
+    if (!status) return;
+    if (ACCOUNT.loggedIn) {
+      status.hidden = false;
+      status.textContent = ACCOUNT.unlocked ? `${ACCOUNT.username} · 已解锁` : `已登录 ${ACCOUNT.username}`;
+      fields.hidden = true;
+      tabs.hidden = true;
+      loginBtn.hidden = true;
+      registerBtn.hidden = true;
+      logoutBtn.hidden = false;
+    } else {
+      status.hidden = true;
+      fields.hidden = false;
+      tabs.hidden = false;
+      loginBtn.hidden = accountMode !== 'login';
+      registerBtn.hidden = accountMode !== 'register';
+      logoutBtn.hidden = true;
+      $('tabLogin').classList.toggle('on', accountMode === 'login');
+      $('tabRegister').classList.toggle('on', accountMode === 'register');
+    }
+  }
+
+  function setAccountMode(mode) {
+    accountMode = mode === 'register' ? 'register' : 'login';
+    renderAccountBox();
   }
 
   function saveUnlockedBeasts() {
@@ -207,18 +283,7 @@
     }
   }
 
-  async function loadCodeHashes() {
-    if (CODE_HASHES) return CODE_HASHES;
-    try {
-      const db = await fetchJSON('data/code_hashes.json?v=20261224d');
-      CODE_HASHES = new Set(db.hashes || []);
-    } catch {
-      CODE_HASHES = new Set();
-    }
-    return CODE_HASHES;
-  }
-
-  // ================= 付费墙 & 签名解锁码 =================
+  // ================= 付费墙 & 账户解锁 =================
   function isPaid() { return !!COL.paid; }
   function testMeta(id) { return CATALOG ? CATALOG.tests.find(t => t.id === id) : null; }
   function isLocked(id) { return !COL.paid && !!COL.freeId && COL.freeId !== id; }
@@ -234,100 +299,40 @@
     return String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   }
 
-  function legacyHash(str) {
-    let h = 5381;
-    for (const c of str) h = (((h << 5) + h) + c.charCodeAt(0)) >>> 0;
-    return h;
-  }
-
-  async function sha256Hex16(text) {
-    if (window.crypto && window.crypto.subtle) {
-      const buf = new TextEncoder().encode(text);
-      const digest = await window.crypto.subtle.digest('SHA-256', buf);
-      return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
-    }
-    return '';
-  }
-
   async function verifyUnlockCode(rawInput) {
-    const trimmed = String(rawInput || '').trim().toUpperCase();
-    if (!trimmed) return { ok: false, reason: '请先输入您的解锁码。' };
+    const trimmed = String(rawInput || '').trim();
+    if (!trimmed) return { ok: false, reason: '请输入兑换码' };
     const norm = normalizeCode(trimmed);
-    if (norm.length < 6) return { ok: false, reason: '解锁码长度不正确，请检查是否完整（示例：SH26-XXXX-XXXX）。' };
-
-    if (CFG.legacyCodeHash && (legacyHash(trimmed) === CFG.legacyCodeHash || legacyHash(norm) === CFG.legacyCodeHash)) {
-      return { ok: true, mode: 'legacy' };
+    if (norm.length < 8) return { ok: false, reason: '兑换码不完整' };
+    if (!ACCOUNT.loggedIn) return { ok: false, reason: '请先登录' };
+    try {
+      const { res, data } = await api('/api/redeem', {
+        method: 'POST',
+        body: JSON.stringify({ code: trimmed })
+      });
+      if (res.ok && data && data.ok) return { ok: true, mode: 'account' };
+      return { ok: false, reason: (data && data.message) || '兑换码无效' };
+    } catch {
+      return { ok: false, reason: '暂时无法验证' };
     }
-
-    if (CFG.verifyEndpoint) {
-      try {
-        const res = await fetch(CFG.verifyEndpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: trimmed, normalized: norm })
-        });
-        const data = await res.json();
-        if (data && data.valid) return { ok: true, mode: 'remote' };
-        return { ok: false, reason: (data && data.message) || '未查询到该解锁码，请核对后重试。' };
-      } catch {}
-    }
-
-    const hashes = await loadCodeHashes();
-    const h = await sha256Hex16(`${CFG.codeSalt}:${norm}`);
-    if (h && hashes.has(h)) return { ok: true, mode: 'hash' };
-    return { ok: false, reason: '解锁码无效或输入有误，请核对字母与数字后重试。' };
   }
 
   function renderPayModal(targetId) {
     payTarget = targetId || null;
     const t = targetId ? testMeta(targetId) : null;
-    const totalTests = CATALOG ? CATALOG.tests.length : 34;
-    const totalAtlas = totalProgress().total;
 
-    $('paytitle').textContent = t ? `解锁「${t.title}」及全部测试` : `解锁全部 ${totalTests} 套测试`;
-    $('payDesc').textContent = COL.freeId
-      ? `你已体验完免费试测，该测试可永久免费重测。买断解锁后立即可畅测全部 ${totalTests} 套测试并点亮 ${totalAtlas} 幅完整工笔图鉴。`
-      : `任意挑选 1 套即可免费完整体验；若想一次畅玩全部 ${totalTests} 套测试并点亮 ${totalAtlas} 幅高清工笔图鉴，可随时买断解锁。`;
+    $('paytitle').textContent = t ? `解锁「${t.title}」` : '解锁全部测试';
+    $('payDesc').textContent = `¥${CFG.price || '0.99'} 解锁全部测试`;
 
-    $('payPriceNum').textContent = CFG.price || '0.99';
-    $('payOrigPrice').textContent = CFG.originalPrice ? `${CFG.currency || '¥'}${CFG.originalPrice}` : '';
-    $('paySupport').textContent = CFG.supportContact ? ` ${CFG.supportContact}` : '';
     $('paystatus').textContent = '';
     $('paystatus').className = 'status-msg';
     $('payChannelNotice').hidden = true;
     $('unlockcode').value = '';
-
-    const chBox = $('payChannels');
-    const channels = Array.isArray(CFG.channels) ? CFG.channels : [];
-    chBox.innerHTML = channels.map(ch => `
-      <button type="button" class="channel-btn ${ch.primary ? 'primary' : ''}" data-ch="${esc(ch.id)}">
-        <span class="channel-btn-text">
-          <strong>${esc(ch.name)}${ch.badge ? `<span class="channel-badge">${esc(ch.badge)}</span>` : ''}</strong>
-          <small>${esc(ch.desc || '')}</small>
-        </span>
-        <span class="channel-arrow" aria-hidden="true">→</span>
-      </button>
-    `).join('');
-
-    chBox.querySelectorAll('.channel-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const ch = channels.find(c => c.id === btn.dataset.ch);
-        if (!ch) return;
-        const notice = $('payChannelNotice');
-        if (ch.url && /^https?:\/\//i.test(ch.url)) {
-          window.open(ch.url, '_blank', 'noopener,noreferrer');
-          notice.textContent = `已为您打开「${ch.name}」。付款 ¥${CFG.price} 自动拿到解锁码后，粘贴到下方输入框点击「验证解锁」即可永久开通。`;
-          notice.hidden = false;
-        } else {
-          notice.textContent = `「${ch.name}」商品链接尚未绑定：请站长在 site/js/config.js 填入真实商品链接并导入卡密即可开卖；已有解锁码可直接在此下方验证解锁。`;
-          notice.hidden = false;
-        }
-      });
-    });
+    renderAccountBox();
 
     $('paymodal').hidden = false;
     syncModalBodyClass();
-    loadCodeHashes();
+    refreshAccount();
   }
 
   function closePay() {
@@ -342,20 +347,15 @@
     const code = explicitCode !== undefined ? explicitCode : inputEl.value;
 
     btn.disabled = true;
-    statusEl.textContent = '正在验证解锁码…';
+    statusEl.textContent = '验证中…';
     statusEl.className = 'status-msg';
 
     const res = await verifyUnlockCode(code);
     btn.disabled = false;
 
     if (res.ok) {
-      const norm = normalizeCode(code);
-      COL.paid = true;
-      COL.unlockMeta = {
-        at: Date.now(),
-        masked: norm.length >= 8 ? `${norm.slice(0, 4)}-****-${norm.slice(-4)}` : '****'
-      };
-      saveCol();
+      ACCOUNT.unlocked = true;
+      applyAccountUnlock();
       closePay();
       renderHome();
       showToast(`🎉 已成功解锁全部 ${CATALOG.tests.length} 套测试与全部工笔图鉴！`, 3400);
@@ -1927,6 +1927,15 @@
     $('payLaterBtn').addEventListener('click', closePay);
     $('submitCodeBtn').addEventListener('click', () => handleSubmitCode());
     $('unlockcode').addEventListener('keydown', e => { if (e.key === 'Enter') handleSubmitCode(); });
+    $('tabLogin').addEventListener('click', () => setAccountMode('login'));
+    $('tabRegister').addEventListener('click', () => setAccountMode('register'));
+    $('loginBtn').addEventListener('click', () => submitAccount('login'));
+    $('registerBtn').addEventListener('click', () => submitAccount('register'));
+    $('logoutBtn').addEventListener('click', logoutAccount);
+    $('payAliBtn').addEventListener('click', () => startPay('alipay'));
+    $('payWxBtn').addEventListener('click', () => startPay('wechat'));
+    $('payXhsBtn').addEventListener('click', showXhsNotice);
+    $('accountPass').addEventListener('keydown', e => { if (e.key === 'Enter') submitAccount('login'); });
 
     $('modal').addEventListener('click', e => { if (e.target === $('modal')) closeModal(); });
     $('paymodal').addEventListener('click', e => { if (e.target === $('paymodal')) closePay(); });
@@ -1943,6 +1952,111 @@
     });
 
     window.addEventListener('hashchange', handleHashChange);
+  }
+
+  async function submitAccount(mode) {
+    const statusEl = $('paystatus');
+    const username = $('accountUser').value.trim();
+    const password = $('accountPass').value;
+    statusEl.textContent = mode === 'register' ? '注册中…' : '登录中…';
+    statusEl.className = 'status-msg';
+    try {
+      const { res, data } = await api(mode === 'register' ? '/api/register' : '/api/login', {
+        method: 'POST',
+        body: JSON.stringify({ username, password })
+      });
+      if (!res.ok || !data || !data.ok) {
+        statusEl.textContent = (data && data.message) || '请重试';
+        statusEl.className = 'status-msg err';
+        return;
+      }
+      $('accountPass').value = '';
+      await refreshAccount();
+      renderHome();
+      statusEl.textContent = ACCOUNT.unlocked ? '已解锁' : '已登录';
+      if (ACCOUNT.unlocked) {
+        closePay();
+        showToast('已解锁');
+      }
+    } catch {
+      statusEl.textContent = '暂时无法连接';
+      statusEl.className = 'status-msg err';
+    }
+  }
+
+  async function logoutAccount() {
+    try { await api('/api/logout', { method: 'POST', body: '{}' }); } catch {}
+    ACCOUNT = { loggedIn: false, username: '', unlocked: false, payConfigured: ACCOUNT.payConfigured };
+    applyAccountUnlock();
+    renderAccountBox();
+    renderHome();
+  }
+
+  function showXhsNotice() {
+    const notice = $('payChannelNotice');
+    const shop = CFG.xhsShopUrl && /^https?:\/\//i.test(CFG.xhsShopUrl) ? CFG.xhsShopUrl : '';
+    if (shop) window.open(shop, '_blank', 'noopener,noreferrer');
+    notice.textContent = '小红书付款后会收到兑换码';
+    notice.hidden = false;
+  }
+
+  async function startPay(payway) {
+    const notice = $('payChannelNotice');
+    notice.hidden = false;
+    if (!ACCOUNT.loggedIn) {
+      notice.textContent = '请先登录';
+      return;
+    }
+    notice.textContent = '正在下单…';
+    try {
+      const { res, data } = await api('/api/orders', {
+        method: 'POST',
+        body: JSON.stringify({ payway })
+      });
+      if (data && data.alreadyUnlocked) {
+        ACCOUNT.unlocked = true;
+        applyAccountUnlock();
+        closePay();
+        renderHome();
+        return;
+      }
+      if (!res.ok || !data || !data.ok) {
+        notice.textContent = (data && data.message) || '暂时无法付款';
+        return;
+      }
+      notice.textContent = '请完成付款';
+      if (data.url) window.open(data.url, '_blank', 'noopener,noreferrer');
+      pollOrder(data.out_trade_no);
+    } catch {
+      notice.textContent = '暂时无法付款';
+    }
+  }
+
+  function pollOrder(outTradeNo) {
+    if (!outTradeNo) return;
+    let left = 20;
+    const tick = async () => {
+      left -= 1;
+      try {
+        await refreshAccount();
+        if (ACCOUNT.unlocked) {
+          closePay();
+          renderHome();
+          showToast('已解锁');
+          return;
+        }
+        const { data } = await api(`/api/orders/status?out_trade_no=${encodeURIComponent(outTradeNo)}`, { method: 'GET' });
+        if (data && data.unlocked) {
+          await refreshAccount();
+          closePay();
+          renderHome();
+          showToast('已解锁');
+          return;
+        }
+      } catch {}
+      if (left > 0) later(tick, 3000);
+    };
+    later(tick, 3000);
   }
 
   async function boot() {
@@ -1975,14 +2089,20 @@
       saveCol();
     }
 
+    await refreshAccount();
     renderHome();
 
     const params = new URLSearchParams(location.search);
     const urlCode = params.get('code') || params.get('unlock');
-    if (urlCode && !COL.paid) {
+    if (params.get('paid') === '1') {
+      await refreshAccount();
+      renderHome();
+      if (ACCOUNT.unlocked) showToast('已解锁');
+      else renderPayModal(null);
+      history.replaceState(null, '', location.pathname + (location.hash || '#/'));
+    } else if (urlCode && !COL.paid) {
       renderPayModal(null);
       $('unlockcode').value = urlCode.trim().toUpperCase();
-      await handleSubmitCode(urlCode);
       history.replaceState(null, '', location.pathname + (location.hash || '#/'));
     }
 

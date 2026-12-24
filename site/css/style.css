@@ -2079,7 +2079,95 @@ details.wallbox[open] .wall-sum-right::after {
 
 /* ================= 付费与解锁码弹窗 ================= */
 .pay-box {
-  max-width: 540px;
+  max-width: 400px;
+}
+
+.pay-box .redeem-box {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.account-box {
+  margin: 14px 0 0;
+  padding: 12px;
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+}
+
+.account-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.account-tab {
+  min-height: 34px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.account-tab.on {
+  background: var(--red);
+  border-color: var(--red);
+  color: #fff;
+}
+
+.account-status {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--ink-2);
+  text-align: center;
+}
+
+.account-status[hidden] {
+  display: none;
+}
+
+.account-fields {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.account-input {
+  letter-spacing: 0;
+  text-transform: none;
+  font-weight: 500;
+  min-height: 44px;
+  font-size: 15px;
+}
+
+.account-actions,
+.pay-mini-row {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 10px;
+}
+
+.account-actions .btn,
+.pay-mini-row .btn {
+  width: auto;
+  flex: 1 1 0;
+  min-height: 40px;
+  padding: 8px 10px;
+  font-size: 14px;
+  letter-spacing: .04em;
+}
+
+.pay-mini-row {
+  margin-top: 14px;
+}
+
+.pay-box .btn.full {
+  margin-top: 12px;
 }
 
 .pay-title {
@@ -2492,5 +2580,17 @@ details.wallbox[open] .wall-sum-right::after {
   }
   .redeem-btn {
     width: 100%;
+  }
+  .pay-box {
+    max-width: 100%;
+    padding: 22px 16px 16px;
+  }
+  .pay-title {
+    font-size: 24px;
+  }
+  .pay-mini-row .btn,
+  .account-actions .btn {
+    min-height: 40px;
+    font-size: 13px;
   }
 }
