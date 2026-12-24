@@ -404,9 +404,74 @@ test('login rate limit works', async () => {
       body: JSON.stringify({ username, password: 'wrong-password' })
     });
     assert.equal(third.res.status, 429);
+
+    const okUser = `ok${Date.now()}`;
+    await api(limitedBase, cookieJar(), '/api/register', {
+      method: 'POST',
+      body: JSON.stringify({ username: okUser, password: 'password1' })
+    });
+    for (let i = 0; i < 3; i++) {
+      const ok = await api(limitedBase, cookieJar(), '/api/login', {
+        method: 'POST',
+        body: JSON.stringify({ username: okUser, password: 'password1' })
+      });
+      assert.equal(ok.data.ok, true);
+    }
   } finally {
     await limited.close();
   }
+});
+
+test('forged X-Forwarded-For does not create a separate IP bucket', async () => {
+  const limited = await startLocalServer({
+    port: 4194,
+    sqlitePath: path.join(tmpDir, 'ip.sqlite'),
+    mock: true,
+    appId: 'mock-app',
+    appKey: 'mock-key',
+    rateLimits: { RATE_LIMIT_LOGIN_IP: 2, RATE_LIMIT_LOGIN_ACCOUNT: 50 }
+  });
+  try {
+    const limitedBase = `http://127.0.0.1:${limited.port}`;
+    const username = `ip${Date.now()}`;
+    await api(limitedBase, cookieJar(), '/api/register', {
+      method: 'POST',
+      body: JSON.stringify({ username, password: 'password1' })
+    });
+    await api(limitedBase, cookieJar(), '/api/login', {
+      method: 'POST',
+      headers: { 'X-Forwarded-For': '9.9.9.9' },
+      body: JSON.stringify({ username, password: 'wrong-password' })
+    });
+    await api(limitedBase, cookieJar(), '/api/login', {
+      method: 'POST',
+      headers: { 'X-Forwarded-For': '8.8.8.8' },
+      body: JSON.stringify({ username, password: 'wrong-password' })
+    });
+    const third = await api(limitedBase, cookieJar(), '/api/login', {
+      method: 'POST',
+      headers: { 'X-Forwarded-For': '7.7.7.7' },
+      body: JSON.stringify({ username, password: 'password1' })
+    });
+    assert.equal(third.res.status, 429);
+  } finally {
+    await limited.close();
+  }
+});
+
+test('same new password is rejected', async () => {
+  const jar = cookieJar();
+  const username = `same${Date.now()}`;
+  await api(base, jar, '/api/register', {
+    method: 'POST',
+    body: JSON.stringify({ username, password: 'password1' })
+  });
+  const same = await api(base, jar, '/api/password', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword: 'password1', newPassword: 'password1' })
+  });
+  assert.equal(same.res.status, 400);
+  assert.equal(same.data.message, '新旧密码相同');
 });
 
 test('code_hashes.json is not publicly served', async () => {

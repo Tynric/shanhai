@@ -100,7 +100,7 @@ for (const width of [390, 360]) {
   await setViewport(width, height);
   await openHome();
   await openModal();
-  await shot(`modal-logged-out-${width}.png`);
+  await shot(`modal-login-${width}.png`);
   await evaluate(`document.getElementById('tabRegister').click()`);
   await new Promise(r => setTimeout(r, 200));
   await shot(`modal-register-${width}.png`);
@@ -132,6 +132,26 @@ await shot('account-entry-360.png');
 await evaluate(`document.getElementById('accountStripName').click()`);
 await new Promise(r => setTimeout(r, 350));
 await shot('modal-logged-in-360.png');
+
+const desktopUser = 'desktoplongusername';
+await setViewport(1280, 800);
+await send('Emulation.setDeviceMetricsOverride', {
+  width: 1280,
+  height: 800,
+  deviceScaleFactor: 1,
+  mobile: false
+});
+await openHome();
+await evaluate(`
+  fetch('/api/register', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: ${JSON.stringify(desktopUser)}, password: 'password1' })
+  })
+`);
+await openHome();
+await shot('desktop-header-1280.png');
 
 ws.close();
 chrome.kill('SIGKILL');

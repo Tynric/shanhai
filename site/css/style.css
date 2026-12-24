@@ -2091,26 +2091,29 @@ details.wallbox[open] .wall-sum-right::after {
 }
 
 .account-tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  display: flex;
+  justify-content: center;
+  gap: 22px;
   margin-bottom: 10px;
+  border-bottom: 1px solid var(--line);
 }
 
 .account-tab {
-  min-height: 34px;
-  border: 1.5px solid var(--line-strong);
-  border-radius: 10px;
-  background: var(--card);
-  color: var(--ink-2);
-  font-size: 13px;
+  min-height: 32px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--sub);
+  font-size: 14px;
   font-weight: 700;
+  padding: 0 2px 6px;
 }
 
 .account-tab.on {
-  background: var(--red);
-  border-color: var(--red);
-  color: #fff;
+  background: transparent;
+  border-bottom-color: var(--red);
+  color: var(--red);
 }
 
 .account-status {
@@ -2176,9 +2179,6 @@ details.wallbox[open] .wall-sum-right::after {
 }
 
 #headerAccountBtn {
-  max-width: 120px;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -2728,8 +2728,5 @@ details.wallbox[open] .wall-sum-right::after {
   .header-actions .pill-btn {
     padding: 4px 8px;
     font-size: 11px;
-  }
-  #headerAccountBtn {
-    max-width: 72px;
   }
 }

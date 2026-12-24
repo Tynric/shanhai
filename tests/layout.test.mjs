@@ -190,6 +190,42 @@ test('logged-in phone header keeps the pay button fully visible at 360px', async
   }, 360, 640);
 });
 
+test('change-password panel uses its own title', async () => {
+  await withPage(async send => {
+    const username = `pwd${Date.now()}`;
+    await evaluate(send, `
+      fetch('/api/register', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: ${JSON.stringify(username)}, password: 'password1' })
+      })
+    `);
+    await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+    await new Promise(r => setTimeout(r, 1200));
+    await evaluate(send, `document.getElementById('accountStripName').click()`);
+    await new Promise(r => setTimeout(r, 250));
+    await evaluate(send, `document.getElementById('changePassOpenBtn').click()`);
+    await new Promise(r => setTimeout(r, 200));
+    const opened = await evaluate(send, `({
+      title: document.getElementById('paytitle').textContent,
+      descHidden: document.getElementById('payDesc').hidden
+    })`);
+    assert.equal(opened.title, '修改密码');
+    assert.equal(opened.descHidden, true);
+    await evaluate(send, `document.getElementById('changePassBackBtn').click()`);
+    await new Promise(r => setTimeout(r, 200));
+    const back = await evaluate(send, `({
+      title: document.getElementById('paytitle').textContent,
+      descHidden: document.getElementById('payDesc').hidden,
+      desc: document.getElementById('payDesc').textContent
+    })`);
+    assert.equal(back.title, '解锁全部测试');
+    assert.equal(back.descHidden, false);
+    assert.match(back.desc, /永久有效/);
+  });
+});
+
 test('free trial entry is still present', async () => {
   await withPage(async send => {
     await evaluate(send, `localStorage.removeItem('shanhai-collection-v1')`);

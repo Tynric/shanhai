@@ -63,14 +63,19 @@ function expectedAmount(env) {
 }
 
 function clientIp(request) {
-  return request.headers.get('CF-Connecting-IP')
-    || (request.headers.get('X-Forwarded-For') || '').split(',')[0].trim()
-    || 'unknown';
+  return request.headers.get('CF-Connecting-IP') || 'unknown';
 }
 
 function limitValue(env, name, fallback) {
   const n = Number(env[name]);
   return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+async function readRateCount(env, key, windowMs) {
+  const now = Date.now();
+  const row = await env.DB.prepare('SELECT window_start, count FROM rate_limits WHERE key = ?').bind(key).first();
+  if (!row || now - Number(row.window_start) >= windowMs) return 0;
+  return Number(row.count) || 0;
 }
 
 async function hitRateLimit(env, key, max, windowMs) {
@@ -87,14 +92,34 @@ async function hitRateLimit(env, key, max, windowMs) {
   return false;
 }
 
+function limitConfig(request, env, action, accountKey) {
+  return {
+    ipKey: `${action}:ip:${clientIp(request)}`,
+    acctKey: accountKey ? `${action}:acct:${accountKey}` : '',
+    windowMs: 15 * 60 * 1000,
+    ipMax: limitValue(env, `RATE_LIMIT_${action}_IP`, action === 'REGISTER' ? 30 : 40),
+    acctMax: limitValue(env, `RATE_LIMIT_${action}_ACCOUNT`, 10)
+  };
+}
+
 async function enforceLimits(request, env, action, accountKey) {
-  const ip = clientIp(request);
-  const windowMs = 15 * 60 * 1000;
-  const ipMax = limitValue(env, `RATE_LIMIT_${action}_IP`, action === 'REGISTER' ? 30 : 40);
-  const acctMax = limitValue(env, `RATE_LIMIT_${action}_ACCOUNT`, 10);
-  if (await hitRateLimit(env, `${action}:ip:${ip}`, ipMax, windowMs)) return true;
-  if (accountKey && await hitRateLimit(env, `${action}:acct:${accountKey}`, acctMax, windowMs)) return true;
+  const cfg = limitConfig(request, env, action, accountKey);
+  if (await hitRateLimit(env, cfg.ipKey, cfg.ipMax, cfg.windowMs)) return true;
+  if (cfg.acctKey && await hitRateLimit(env, cfg.acctKey, cfg.acctMax, cfg.windowMs)) return true;
   return false;
+}
+
+async function loginLimited(request, env, username) {
+  const cfg = limitConfig(request, env, 'LOGIN', username);
+  if (await readRateCount(env, cfg.ipKey, cfg.windowMs) >= cfg.ipMax) return true;
+  if (cfg.acctKey && await readRateCount(env, cfg.acctKey, cfg.windowMs) >= cfg.acctMax) return true;
+  return false;
+}
+
+async function recordLoginFailure(request, env, username) {
+  const cfg = limitConfig(request, env, 'LOGIN', username);
+  await hitRateLimit(env, cfg.ipKey, cfg.ipMax + 1, cfg.windowMs);
+  if (cfg.acctKey) await hitRateLimit(env, cfg.acctKey, cfg.acctMax + 1, cfg.windowMs);
 }
 
 async function currentUser(request, env) {
@@ -221,11 +246,12 @@ async function handleLogin(request, env) {
   const body = await readJson(request);
   const username = normalizeUsername(body && body.username);
   const password = body && body.password;
-  if (await enforceLimits(request, env, 'LOGIN', username)) {
+  if (await loginLimited(request, env, username)) {
     return json({ ok: false, message: '尝试次数过多，请稍后再试' }, 429);
   }
   const user = await findUserByUsername(env, username);
   if (!user || !(await verifyPassword(String(password || ''), user.password_hash))) {
+    await recordLoginFailure(request, env, username);
     return json({ ok: false, message: '用户名或密码不正确' }, 401);
   }
   if (user.username !== username) {
@@ -268,6 +294,7 @@ async function handleChangePassword(request, env) {
   const newPassword = String(body.newPassword || '');
   const invalid = validateCredentials(user.username, newPassword);
   if (invalid) return json({ ok: false, message: invalid }, 400);
+  if (newPassword === currentPassword) return json({ ok: false, message: '新旧密码相同' }, 400);
   const row = await env.DB.prepare('SELECT password_hash FROM users WHERE id = ?').bind(user.id).first();
   if (!row || !(await verifyPassword(currentPassword, row.password_hash))) {
     return json({ ok: false, message: '当前密码不正确' }, 401);

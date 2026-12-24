@@ -185,7 +185,7 @@
     const headerBtn = $('headerAccountBtn');
     if (headerBtn) {
       headerBtn.hidden = !ACCOUNT.loggedIn;
-      headerBtn.textContent = ACCOUNT.loggedIn ? ACCOUNT.username : '账户';
+      headerBtn.textContent = '账户';
       headerBtn.title = ACCOUNT.loggedIn ? ACCOUNT.username : '账户';
     }
     const strip = $('accountStrip');
@@ -193,6 +193,22 @@
       strip.hidden = !ACCOUNT.loggedIn;
       $('accountStripName').textContent = ACCOUNT.loggedIn ? ACCOUNT.username : '账户';
     }
+    syncPayHeading();
+  }
+
+  function syncPayHeading() {
+    const title = $('paytitle');
+    const desc = $('payDesc');
+    if (!title || !desc) return;
+    if (ACCOUNT.loggedIn && accountMode === 'password') {
+      title.textContent = '修改密码';
+      desc.hidden = true;
+      return;
+    }
+    const t = payTarget ? testMeta(payTarget) : null;
+    title.textContent = t ? `解锁「${t.title}」` : '解锁全部测试';
+    desc.hidden = false;
+    desc.textContent = `¥${CFG.price || '0.99'} · 永久有效`;
   }
 
   function setAccountMode(mode) {
@@ -738,7 +754,7 @@
     const accountBtn = $('headerAccountBtn');
     if (accountBtn) {
       accountBtn.hidden = !ACCOUNT.loggedIn;
-      accountBtn.textContent = ACCOUNT.loggedIn ? ACCOUNT.username : '账户';
+      accountBtn.textContent = '账户';
       accountBtn.title = ACCOUNT.loggedIn ? ACCOUNT.username : '账户';
     }
     const strip = $('accountStrip');
