@@ -10,7 +10,7 @@
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://test.tynriclab.cv/">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23B3402A'/%3E%3Crect x='5' y='5' width='54' height='54' rx='10' fill='none' stroke='%23FAF6EE' stroke-width='2.5' opacity='.65'/%3E%3Ctext x='32' y='43' text-anchor='middle' fill='%23FAF6EE' font-family='serif' font-size='32' font-weight='bold'%3E%E8%A7%82%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=20261224e">
+  <link rel="stylesheet" href="css/style.css?v=20261224f">
 </head>
 <body>
   <!-- 顶部正规 App 导航栏 -->
@@ -33,6 +33,7 @@
 
       <div class="header-actions">
         <button type="button" class="pill-btn" id="genderBtn" aria-label="设置题目措辞">措辞：未设置</button>
+        <button type="button" class="pill-btn" id="headerAccountBtn" hidden>账户</button>
         <button type="button" class="pill-btn accent" id="headerPayBtn">解锁全部</button>
       </div>
     </div>
@@ -189,7 +190,7 @@
       <div id="resultActions"></div>
 
       <footer class="foot">
-        <p>登录同一账户后，解锁状态会从服务端恢复。测试记录仍保存在当前设备浏览器本地。</p>
+        <p>解锁跟随账户，换设备登录即可恢复。</p>
       </footer>
     </section>
   </main>
@@ -204,38 +205,58 @@
     <div class="modal-box pay-box">
       <button type="button" class="modal-x" id="payCloseX" aria-label="关闭解锁窗口">×</button>
       <h3 class="pay-title" id="paytitle">解锁全部测试</h3>
-      <p class="pay-desc" id="payDesc">¥0.99 解锁全部测试</p>
-      <div class="redeem-box">
-        <label class="redeem-label" for="unlockcode"><strong>兑换码</strong></label>
-        <div class="redeem-row">
-          <input class="codeinput" id="unlockcode" type="text" placeholder="SH26-XXXX-XXXX" autocomplete="off" spellcheck="false">
-          <button type="button" class="btn primary redeem-btn" id="submitCodeBtn">解锁</button>
-        </div>
-        <p id="paystatus" class="status-msg" role="status"></p>
-      </div>
+      <p class="pay-desc" id="payDesc">¥0.99 · 永久有效</p>
       <div class="account-box" id="accountBox">
         <div class="account-tabs" id="accountTabs">
           <button type="button" class="account-tab on" id="tabLogin">登录</button>
           <button type="button" class="account-tab" id="tabRegister">注册</button>
         </div>
-        <p class="account-status" id="accountStatus" hidden>请先登录</p>
+        <p class="account-status" id="accountStatus">请先登录或注册</p>
         <div class="account-fields" id="accountFields">
-          <input class="codeinput account-input" id="accountUser" type="text" placeholder="用户名" autocomplete="username" spellcheck="false">
-          <input class="codeinput account-input" id="accountPass" type="password" placeholder="密码" autocomplete="current-password">
+          <input class="account-input" id="accountUser" type="text" placeholder="用户名" autocomplete="username" spellcheck="false">
+          <div class="pass-wrap">
+            <input class="account-input" id="accountPass" type="password" placeholder="密码" autocomplete="current-password">
+            <button type="button" class="pass-toggle" data-target="accountPass">显示</button>
+          </div>
         </div>
         <div class="account-actions">
           <button type="button" class="btn primary sm" id="loginBtn">登录</button>
           <button type="button" class="btn primary sm" id="registerBtn" hidden>注册</button>
-          <button type="button" class="btn ghost sm" id="logoutBtn" hidden>退出</button>
         </div>
       </div>
-      <div class="pay-mini-row">
-        <button type="button" class="btn ghost sm" id="payAliBtn">支付宝</button>
-        <button type="button" class="btn ghost sm" id="payWxBtn">微信</button>
-        <button type="button" class="btn ghost sm" id="payXhsBtn">小红书</button>
+      <div class="logged-panel" id="loggedPanel" hidden>
+        <div class="account-bar">
+          <span id="accountName">账户</span>
+          <button type="button" class="text-btn" id="changePassOpenBtn">改密</button>
+          <button type="button" class="text-btn" id="logoutBtn">退出</button>
+        </div>
+        <div class="redeem-box" id="redeemBox">
+          <label class="redeem-label" for="unlockcode"><strong>兑换码</strong></label>
+          <div class="redeem-row">
+            <input class="codeinput" id="unlockcode" type="text" placeholder="SH26-XXXX-XXXX" autocomplete="off" spellcheck="false">
+            <button type="button" class="btn primary redeem-btn" id="submitCodeBtn">解锁</button>
+          </div>
+        </div>
+        <div class="pay-mini-row" id="payActions">
+          <button type="button" class="btn ghost sm" id="payAliBtn">支付宝</button>
+          <button type="button" class="btn ghost sm" id="payWxBtn">微信</button>
+          <button type="button" class="btn ghost sm" id="payXhsBtn">小红书</button>
+        </div>
+        <p id="payChannelNotice" class="pay-notice" role="status" hidden></p>
       </div>
-      <p id="payChannelNotice" class="pay-notice" role="status" hidden></p>
-      <button type="button" class="btn ghost full" id="payLaterBtn">稍后再说</button>
+      <div class="password-panel" id="passwordPanel" hidden>
+        <div class="pass-wrap">
+          <input class="account-input" id="currentPass" type="password" placeholder="当前密码" autocomplete="current-password">
+          <button type="button" class="pass-toggle" data-target="currentPass">显示</button>
+        </div>
+        <div class="pass-wrap">
+          <input class="account-input" id="newPass" type="password" placeholder="新密码" autocomplete="new-password">
+          <button type="button" class="pass-toggle" data-target="newPass">显示</button>
+        </div>
+        <button type="button" class="btn primary sm" id="changePassBtn">保存</button>
+        <button type="button" class="btn ghost sm" id="changePassBackBtn">返回</button>
+      </div>
+      <p id="paystatus" class="status-msg" role="status"></p>
     </div>
   </div>
 
@@ -247,8 +268,8 @@
   <!-- 轻量 Toast 提示 -->
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/config.js?v=20261224e"></script>
-  <script src="js/qr.js?v=20261224e"></script>
-  <script src="js/app.js?v=20261224e"></script>
+  <script src="js/config.js?v=20261224f"></script>
+  <script src="js/qr.js?v=20261224f"></script>
+  <script src="js/app.js?v=20261224f"></script>
 </body>
 </html>

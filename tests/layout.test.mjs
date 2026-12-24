@@ -93,49 +93,61 @@ async function evaluate(send, expression) {
   return result.result.result.value;
 }
 
-test('pay modal stays aligned on a 390px phone width', async () => {
+test('logged-out modal hides redeem and payment controls and stays aligned', async () => {
   await withPage(async send => {
     await evaluate(send, `document.getElementById('headerPayBtn').click()`);
     await new Promise(r => setTimeout(r, 300));
     const metrics = await evaluate(send, `(() => {
       const box = document.querySelector('.pay-box');
-      const redeem = document.getElementById('unlockcode');
-      const ali = document.getElementById('payAliBtn');
-      const wx = document.getElementById('payWxBtn');
-      const xhs = document.getElementById('payXhsBtn');
+      const redeem = document.getElementById('loggedPanel');
+      const user = document.getElementById('accountUser');
       const rect = box.getBoundingClientRect();
       const style = getComputedStyle(box);
+      const userStyle = getComputedStyle(user);
+      user.value = 'Victim';
       return {
         hidden: document.getElementById('paymodal').hidden,
         left: rect.left,
         right: rect.right,
-        width: rect.width,
         viewport: window.innerWidth,
+        height: window.innerHeight,
         transform: style.transform,
-        redeemTop: redeem.getBoundingClientRect().top,
-        aliTop: ali.getBoundingClientRect().top,
-        wxTop: wx.getBoundingClientRect().top,
-        xhsTop: xhs.getBoundingClientRect().top,
-        aliLeft: ali.getBoundingClientRect().left,
-        xhsRight: xhs.getBoundingClientRect().right,
-        overflowX: document.documentElement.scrollWidth > window.innerWidth + 1
+        redeemHidden: redeem.hidden,
+        payHidden: document.getElementById('payActions').hidden || redeem.hidden,
+        later: !!document.getElementById('payLaterBtn'),
+        userTransform: userStyle.textTransform,
+        typed: user.value,
+        overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+        boxBottom: rect.bottom
       };
     })()`);
     assert.equal(metrics.hidden, false);
+    assert.equal(metrics.redeemHidden, true);
+    assert.equal(metrics.later, false);
+    assert.equal(metrics.userTransform, 'none');
+    assert.equal(metrics.typed, 'Victim');
     assert.ok(metrics.left >= 0);
     assert.ok(metrics.right <= metrics.viewport + 1);
     assert.equal(metrics.transform, 'none');
-    assert.ok(metrics.redeemTop < metrics.aliTop);
-    assert.ok(Math.abs(metrics.aliTop - metrics.wxTop) < 2);
-    assert.ok(Math.abs(metrics.wxTop - metrics.xhsTop) < 2);
-    assert.ok(metrics.aliLeft >= metrics.left);
-    assert.ok(metrics.xhsRight <= metrics.right + 1);
     assert.equal(metrics.overflowX, false);
+  });
+});
+
+test('legacy device unlock stays unlocked from localStorage', async () => {
+  await withPage(async send => {
+    await evaluate(send, `localStorage.setItem('shanhai-collection-v1', JSON.stringify({ paid: true, favs: [], records: [], unlocked: {} }))`);
+    await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+    await new Promise(r => setTimeout(r, 1200));
+    const text = await evaluate(send, `document.getElementById('headerPayBtn').textContent`);
+    assert.match(text, /已解锁/);
   });
 });
 
 test('free trial entry is still present', async () => {
   await withPage(async send => {
+    await evaluate(send, `localStorage.removeItem('shanhai-collection-v1')`);
+    await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+    await new Promise(r => setTimeout(r, 1200));
     const text = await evaluate(send, `document.getElementById('payhint').textContent`);
     assert.match(text, /免费/);
   });

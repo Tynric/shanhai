@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 把 site/data/code_hashes.json 里已有的哈希导入本地 SQLite / 生成 D1 SQL。
+ * 把 private/code_hashes.json 里已有的哈希导入本地 SQLite / 生成 D1 SQL。
  *
  *   node tools/import_code_hashes.mjs
  *   node tools/import_code_hashes.mjs --sql .data/import_hashes.sql
@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { openLocalDb, ROOT } from './db_local.mjs';
 
-const HASH_FILE = path.join(ROOT, 'site/data/code_hashes.json');
+const HASH_FILE = path.join(ROOT, 'private/code_hashes.json');
 const args = process.argv.slice(2);
 const sqlIdx = args.indexOf('--sql');
 const sqlOut = sqlIdx >= 0 ? args[sqlIdx + 1] : '';

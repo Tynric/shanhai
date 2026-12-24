@@ -17,7 +17,6 @@ site/                     # GitHub Pages 自动部署根目录
 ├── data/
 │   ├── catalog.json      # 33 套测试目录与精选封面
 │   ├── atlas.json        # 280 幅图鉴墙轻量索引
-│   ├── code_hashes.json  # 解锁码 SHA-256 摘要白名单（可安全公开）
 │   └── tests/*.json      # 33 套独立题库（点击后按需懒加载）
 └── assets/img/           # 全部 328 幅统一规格 WebP 工笔与审美插画
 tools/
@@ -38,7 +37,9 @@ node tools/import_code_hashes.mjs
 MBD_MOCK=1 node server/local.mjs
 ```
 
-密钥只放环境变量，参见 `.env.example` 与 `.dev.vars.example`。明文兑换码只放在 `private_codes/`，不要提交。
+密钥只放环境变量，参见 `.env.example` 与 `.dev.vars.example`。明文兑换码只放在 `private_codes/`，哈希白名单在 `private/code_hashes.json`，都不要放进 `site/`。
+
+上线时把 `vercel.json` 里的 `WORKER_HOST` 换成实际 Worker 域名，让 `/api` 和 `/pay/go` 与网站同域，会话 Cookie 才能带上。注册不收集邮箱，因此没有邮箱找回密码。
 
 ## 开通正式收款与自动发码（3 步上手）
 

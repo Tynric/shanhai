@@ -63,7 +63,8 @@ export function startLocalServer(options = {}) {
     PUBLIC_BASE_URL: options.publicBase || process.env.PUBLIC_BASE_URL || `http://127.0.0.1:${port}`,
     PRODUCT_AMOUNT_FEN: String(options.amountFen || process.env.PRODUCT_AMOUNT_FEN || 99),
     COOKIE_SECURE: '',
-    COOKIE_CROSS_SITE: ''
+    COOKIE_CROSS_SITE: '',
+    ...(options.rateLimits || {})
   };
 
   const server = http.createServer(async (req, res) => {

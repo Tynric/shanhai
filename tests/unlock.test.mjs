@@ -319,14 +319,142 @@ test('missing mbd keys returns a clear pay error', async () => {
       body: JSON.stringify({ payway: 'alipay' })
     });
     assert.equal(order.res.status, 503);
-    assert.equal(order.data.message, '收款未配置');
+    assert.equal(order.data.message, '支付暂未开放');
   } finally {
     await bare.close();
   }
 });
 
+test('username is case-insensitive and Victim cannot be a second account', async () => {
+  const jar = cookieJar();
+  const suffix = Date.now();
+  const reg = await api(base, jar, '/api/register', {
+    method: 'POST',
+    body: JSON.stringify({ username: `Victim${suffix}`, password: 'password1' })
+  });
+  assert.equal(reg.data.username, `victim${suffix}`);
+  const again = await api(base, cookieJar(), '/api/register', {
+    method: 'POST',
+    body: JSON.stringify({ username: `victim${suffix}`, password: 'password1' })
+  });
+  assert.equal(again.res.status, 409);
+  assert.equal(again.data.message, '用户名已存在');
+  const login = await api(base, cookieJar(), '/api/login', {
+    method: 'POST',
+    body: JSON.stringify({ username: `VICTIM${suffix}`, password: 'password1' })
+  });
+  assert.equal(login.data.ok, true);
+});
+
+test('malformed cookie is treated as logged out', async () => {
+  const res = await fetch(base + '/api/me', { headers: { Cookie: 'shanhai_sid=%E0%A4%A' } });
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.loggedIn, false);
+});
+
+test('returning payment status rechecks and unlocks', async () => {
+  const jar = cookieJar();
+  await api(base, jar, '/api/register', {
+    method: 'POST',
+    body: JSON.stringify({ username: `ret${Date.now()}`, password: 'password1' })
+  });
+  const order = await api(base, jar, '/api/orders', {
+    method: 'POST',
+    body: JSON.stringify({ payway: 'alipay' })
+  });
+  assert.match(order.data.url, /^\/pay\/go\?/);
+  await fetch(base + '/mock-mbd/seed', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ out_trade_no: order.data.out_trade_no, amount: 99, state: 1 })
+  });
+  const status = await api(base, jar, `/api/orders/status?out_trade_no=${encodeURIComponent(order.data.out_trade_no)}`);
+  assert.equal(status.data.unlocked, true);
+  const me = await api(base, jar, '/api/me');
+  assert.equal(me.data.unlocked, true);
+});
+
+test('login rate limit works', async () => {
+  const limited = await startLocalServer({
+    port: 4193,
+    sqlitePath: path.join(tmpDir, 'limit.sqlite'),
+    mock: true,
+    appId: 'mock-app',
+    appKey: 'mock-key',
+    rateLimits: { RATE_LIMIT_LOGIN_ACCOUNT: 2, RATE_LIMIT_LOGIN_IP: 50 }
+  });
+  try {
+    const limitedBase = `http://127.0.0.1:${limited.port}`;
+    const username = `lim${Date.now()}`;
+    await api(limitedBase, cookieJar(), '/api/register', {
+      method: 'POST',
+      body: JSON.stringify({ username, password: 'password1' })
+    });
+    await api(limitedBase, cookieJar(), '/api/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password: 'wrong-password' })
+    });
+    await api(limitedBase, cookieJar(), '/api/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password: 'wrong-password' })
+    });
+    const third = await api(limitedBase, cookieJar(), '/api/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password: 'wrong-password' })
+    });
+    assert.equal(third.res.status, 429);
+  } finally {
+    await limited.close();
+  }
+});
+
+test('code_hashes.json is not publicly served', async () => {
+  const res = await fetch(base + '/data/code_hashes.json');
+  assert.equal(res.status, 404);
+  assert.equal(fs.existsSync(new URL('../site/data/code_hashes.json', import.meta.url)), false);
+});
+
+test('password change updates login and drops other sessions', async () => {
+  const username = `pw${Date.now()}`;
+  const deviceA = cookieJar();
+  const deviceB = cookieJar();
+  await api(base, deviceA, '/api/register', {
+    method: 'POST',
+    body: JSON.stringify({ username, password: 'password1' })
+  });
+  await api(base, deviceB, '/api/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password: 'password1' })
+  });
+  const wrong = await api(base, deviceA, '/api/password', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword: 'bad-password', newPassword: 'password2' })
+  });
+  assert.equal(wrong.res.status, 401);
+  const changed = await api(base, deviceA, '/api/password', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword: 'password1', newPassword: 'password2' })
+  });
+  assert.equal(changed.data.ok, true);
+  const meA = await api(base, deviceA, '/api/me');
+  assert.equal(meA.data.loggedIn, true);
+  const meB = await api(base, deviceB, '/api/me');
+  assert.equal(meB.data.loggedIn, false);
+  const oldLogin = await api(base, cookieJar(), '/api/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password: 'password1' })
+  });
+  assert.equal(oldLogin.res.status, 401);
+  const newLogin = await api(base, cookieJar(), '/api/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password: 'password2' })
+  });
+  assert.equal(newLogin.data.ok, true);
+});
+
 test('existing 1000 hashes can be imported', async () => {
-  const hashes = JSON.parse(fs.readFileSync(new URL('../site/data/code_hashes.json', import.meta.url), 'utf8')).hashes;
+  const hashes = JSON.parse(fs.readFileSync(new URL('../private/code_hashes.json', import.meta.url), 'utf8')).hashes;
   assert.equal(hashes.length, 1000);
   const insert = server.sqlite.prepare('INSERT OR IGNORE INTO codes (code_hash) VALUES (?)');
   for (const hash of hashes) insert.run(hash);

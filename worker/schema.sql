@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS orders (
   status TEXT NOT NULL,
   pay_payload TEXT,
   created_at INTEGER NOT NULL,
-  paid_at INTEGER
+  paid_at INTEGER,
+  last_query_at INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS codes (
@@ -34,6 +35,12 @@ CREATE TABLE IF NOT EXISTS webhook_events (
   out_trade_no TEXT PRIMARY KEY,
   processed_at INTEGER NOT NULL,
   result TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key TEXT PRIMARY KEY,
+  window_start INTEGER NOT NULL,
+  count INTEGER NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);

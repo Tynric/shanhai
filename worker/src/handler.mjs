@@ -17,6 +17,7 @@ import {
 } from './auth.mjs';
 
 const PRODUCT_AMOUNT_FEN = 99;
+const QUERY_MIN_INTERVAL_MS = 5000;
 
 function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
@@ -61,6 +62,41 @@ function expectedAmount(env) {
   return Number.isFinite(n) ? n : PRODUCT_AMOUNT_FEN;
 }
 
+function clientIp(request) {
+  return request.headers.get('CF-Connecting-IP')
+    || (request.headers.get('X-Forwarded-For') || '').split(',')[0].trim()
+    || 'unknown';
+}
+
+function limitValue(env, name, fallback) {
+  const n = Number(env[name]);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+async function hitRateLimit(env, key, max, windowMs) {
+  const now = Date.now();
+  const row = await env.DB.prepare('SELECT window_start, count FROM rate_limits WHERE key = ?').bind(key).first();
+  if (!row || now - Number(row.window_start) >= windowMs) {
+    await env.DB.prepare(
+      'INSERT OR REPLACE INTO rate_limits (key, window_start, count) VALUES (?, ?, 1)'
+    ).bind(key, now).run();
+    return false;
+  }
+  if (Number(row.count) >= max) return true;
+  await env.DB.prepare('UPDATE rate_limits SET count = count + 1 WHERE key = ?').bind(key).run();
+  return false;
+}
+
+async function enforceLimits(request, env, action, accountKey) {
+  const ip = clientIp(request);
+  const windowMs = 15 * 60 * 1000;
+  const ipMax = limitValue(env, `RATE_LIMIT_${action}_IP`, action === 'REGISTER' ? 30 : 40);
+  const acctMax = limitValue(env, `RATE_LIMIT_${action}_ACCOUNT`, 10);
+  if (await hitRateLimit(env, `${action}:ip:${ip}`, ipMax, windowMs)) return true;
+  if (accountKey && await hitRateLimit(env, `${action}:acct:${accountKey}`, acctMax, windowMs)) return true;
+  return false;
+}
+
 async function currentUser(request, env) {
   const sid = parseCookies(request.headers.get('Cookie')).shanhai_sid;
   if (!sid) return null;
@@ -80,6 +116,10 @@ async function createSession(env, userId) {
   return id;
 }
 
+async function findUserByUsername(env, username) {
+  return env.DB.prepare('SELECT * FROM users WHERE lower(username) = ?').bind(username).first();
+}
+
 async function mbdPost(env, path, params) {
   const payload = { ...params, app_id: env.MBD_APP_ID };
   payload.sign = signMbd(payload, env.MBD_APP_KEY);
@@ -89,7 +129,18 @@ async function mbdPost(env, path, params) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
-  return res.json();
+  if (!res.ok) {
+    const err = new Error('search_unreachable');
+    err.temporary = true;
+    throw err;
+  }
+  try {
+    return await res.json();
+  } catch {
+    const err = new Error('search_unreachable');
+    err.temporary = true;
+    throw err;
+  }
 }
 
 function paidState(state) {
@@ -98,22 +149,27 @@ function paidState(state) {
 }
 
 async function verifyPaidOrder(env, outTradeNo) {
-  const queried = await mbdPost(env, '/release/main/search_order', { out_trade_no: outTradeNo });
+  let queried;
+  try {
+    queried = await mbdPost(env, '/release/main/search_order', { out_trade_no: outTradeNo });
+  } catch (err) {
+    return { ok: false, temporary: true, reason: '订单查询暂时不可用' };
+  }
   if (!queried || queried.error) {
-    return { ok: false, reason: queried && queried.error ? String(queried.error) : '订单查询失败' };
+    return { ok: false, temporary: false, reason: queried && queried.error ? String(queried.error) : '找不到该订单' };
   }
   const amount = Number(queried.amount);
-  if (!paidState(queried.state)) return { ok: false, reason: '订单尚未支付', queried };
-  if (amount !== expectedAmount(env)) return { ok: false, reason: '订单金额不符', queried };
+  if (!paidState(queried.state)) return { ok: false, temporary: false, reason: '订单尚未支付', queried };
+  if (amount !== expectedAmount(env)) return { ok: false, temporary: false, reason: '订单金额不符', queried };
   if (queried.refund_state != null && Number(queried.refund_state) !== 0) {
-    return { ok: false, reason: '订单已退款', queried };
+    return { ok: false, temporary: false, reason: '订单已退款', queried };
   }
   return { ok: true, queried };
 }
 
 async function unlockPaidOrder(env, outTradeNo) {
   const order = await env.DB.prepare('SELECT * FROM orders WHERE out_trade_no = ?').bind(outTradeNo).first();
-  if (!order) return { ok: false, reason: '本站没有这笔订单' };
+  if (!order) return { ok: false, temporary: false, reason: '本站没有这笔订单' };
   if (order.status === 'paid') {
     return { ok: true, duplicate: true, userId: order.user_id };
   }
@@ -138,14 +194,21 @@ async function handleRegister(request, env) {
   const body = await readJson(request);
   const username = normalizeUsername(body && body.username);
   const password = body && body.password;
+  if (await enforceLimits(request, env, 'REGISTER', username)) {
+    return json({ ok: false, message: '尝试次数过多，请稍后再试' }, 429);
+  }
   const invalid = validateCredentials(username, password);
   if (invalid) return json({ ok: false, message: invalid }, 400);
-  const exists = await env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
-  if (exists) return json({ ok: false, message: '这个用户名已被注册。' }, 409);
+  const exists = await findUserByUsername(env, username);
+  if (exists) return json({ ok: false, message: '用户名已存在' }, 409);
   const id = `u${randomHex(16)}`;
-  await env.DB.prepare(
-    'INSERT INTO users (id, username, password_hash, unlocked, created_at) VALUES (?, ?, ?, 0, ?)'
-  ).bind(id, username, await hashPassword(password), Date.now()).run();
+  try {
+    await env.DB.prepare(
+      'INSERT INTO users (id, username, password_hash, unlocked, created_at) VALUES (?, ?, ?, 0, ?)'
+    ).bind(id, username, await hashPassword(password), Date.now()).run();
+  } catch {
+    return json({ ok: false, message: '用户名已存在' }, 409);
+  }
   const sid = await createSession(env, id);
   return json(
     { ok: true, username, unlocked: false },
@@ -158,13 +221,19 @@ async function handleLogin(request, env) {
   const body = await readJson(request);
   const username = normalizeUsername(body && body.username);
   const password = body && body.password;
-  const user = await env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(username).first();
+  if (await enforceLimits(request, env, 'LOGIN', username)) {
+    return json({ ok: false, message: '尝试次数过多，请稍后再试' }, 429);
+  }
+  const user = await findUserByUsername(env, username);
   if (!user || !(await verifyPassword(String(password || ''), user.password_hash))) {
-    return json({ ok: false, message: '用户名或密码不正确。' }, 401);
+    return json({ ok: false, message: '用户名或密码不正确' }, 401);
+  }
+  if (user.username !== username) {
+    await env.DB.prepare('UPDATE users SET username = ? WHERE id = ?').bind(username, user.id).run();
   }
   const sid = await createSession(env, user.id);
   return json(
-    { ok: true, username: user.username, unlocked: !!user.unlocked },
+    { ok: true, username, unlocked: !!user.unlocked },
     200,
     { 'Set-Cookie': sessionCookie(sid, env) }
   );
@@ -188,15 +257,42 @@ async function handleMe(request, env) {
   });
 }
 
+async function handleChangePassword(request, env) {
+  const user = await currentUser(request, env);
+  if (!user) return json({ ok: false, message: '请先登录或注册' }, 401);
+  if (await enforceLimits(request, env, 'PASSWORD', user.id)) {
+    return json({ ok: false, message: '尝试次数过多，请稍后再试' }, 429);
+  }
+  const body = await readJson(request) || {};
+  const currentPassword = String(body.currentPassword || '');
+  const newPassword = String(body.newPassword || '');
+  const invalid = validateCredentials(user.username, newPassword);
+  if (invalid) return json({ ok: false, message: invalid }, 400);
+  const row = await env.DB.prepare('SELECT password_hash FROM users WHERE id = ?').bind(user.id).first();
+  if (!row || !(await verifyPassword(currentPassword, row.password_hash))) {
+    return json({ ok: false, message: '当前密码不正确' }, 401);
+  }
+  await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+    .bind(await hashPassword(newPassword), user.id).run();
+  const sid = parseCookies(request.headers.get('Cookie')).shanhai_sid;
+  await env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').bind(user.id, sid || '').run();
+  return json({ ok: true });
+}
+
+function requestOrigin(request, env) {
+  const url = new URL(request.url);
+  return (env.SITE_ORIGIN || url.origin || '').replace(/\/$/, '');
+}
+
 async function handleCreateOrder(request, env) {
   const user = await currentUser(request, env);
-  if (!user) return json({ ok: false, message: '请先登录' }, 401);
+  if (!user) return json({ ok: false, message: '请先登录或注册' }, 401);
   if (user.unlocked) return json({ ok: true, alreadyUnlocked: true, message: '已解锁' });
   if (!mbdConfigured(env)) {
     return json({
       ok: false,
       code: 'pay_not_configured',
-      message: '收款未配置'
+      message: '支付暂未开放'
     }, 503);
   }
 
@@ -204,8 +300,8 @@ async function handleCreateOrder(request, env) {
   const payway = body.payway === 'wechat' ? 'wechat' : 'alipay';
   const outTradeNo = newOrderId();
   const amount = expectedAmount(env);
-  const publicBase = (env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
-  const returnUrl = `${env.SITE_ORIGIN || publicBase || ''}/?paid=1`;
+  const origin = requestOrigin(request, env);
+  const returnUrl = `${origin}/?paid=1`;
 
   await env.DB.prepare(
     `INSERT INTO orders (out_trade_no, user_id, amount, payway, status, created_at)
@@ -221,7 +317,7 @@ async function handleCreateOrder(request, env) {
         out_trade_no: outTradeNo
       });
       if (!result || result.error || !result.h5_url) {
-        return json({ ok: false, message: (result && result.error) || '微信支付下单失败。' }, 502);
+        return json({ ok: false, message: '暂时无法付款' }, 502);
       }
       await env.DB.prepare('UPDATE orders SET pay_payload = ? WHERE out_trade_no = ?')
         .bind(JSON.stringify({ h5_url: result.h5_url }), outTradeNo).run();
@@ -236,24 +332,28 @@ async function handleCreateOrder(request, env) {
       out_trade_no: outTradeNo
     });
     if (!result || result.error || !result.body) {
-      return json({ ok: false, message: (result && result.error) || '支付宝下单失败。' }, 502);
+      return json({ ok: false, message: '暂时无法付款' }, 502);
     }
     await env.DB.prepare('UPDATE orders SET pay_payload = ? WHERE out_trade_no = ?')
       .bind(result.body, outTradeNo).run();
-    const payUrl = `${publicBase}/pay/go?out_trade_no=${encodeURIComponent(outTradeNo)}`;
-    return json({ ok: true, out_trade_no: outTradeNo, mode: 'redirect', url: payUrl });
-  } catch (err) {
-    return json({ ok: false, message: `付款通道暂时不可用：${err.message}` }, 502);
+    return json({
+      ok: true,
+      out_trade_no: outTradeNo,
+      mode: 'redirect',
+      url: `/pay/go?out_trade_no=${encodeURIComponent(outTradeNo)}`
+    });
+  } catch {
+    return json({ ok: false, message: '暂时无法付款' }, 502);
   }
 }
 
 async function handlePayGo(request, env) {
   const user = await currentUser(request, env);
-  if (!user) return new Response('请先登录后再付款。', { status: 401 });
+  if (!user) return new Response('请先登录或注册', { status: 401 });
   const outTradeNo = new URL(request.url).searchParams.get('out_trade_no') || '';
   const order = await env.DB.prepare('SELECT * FROM orders WHERE out_trade_no = ?').bind(outTradeNo).first();
   if (!order || order.user_id !== user.id || !order.pay_payload) {
-    return new Response('找不到待支付订单。', { status: 404 });
+    return new Response('找不到待支付订单', { status: 404 });
   }
   if (order.payway === 'wechat') {
     const payload = JSON.parse(order.pay_payload);
@@ -267,21 +367,37 @@ async function handlePayGo(request, env) {
 
 async function handleOrderStatus(request, env) {
   const user = await currentUser(request, env);
-  if (!user) return json({ ok: false, message: '请先登录。' }, 401);
+  if (!user) return json({ ok: false, message: '请先登录或注册' }, 401);
   const outTradeNo = new URL(request.url).searchParams.get('out_trade_no') || '';
   const order = await env.DB.prepare('SELECT * FROM orders WHERE out_trade_no = ?').bind(outTradeNo).first();
-  if (!order || order.user_id !== user.id) return json({ ok: false, message: '找不到订单。' }, 404);
+  if (!order || order.user_id !== user.id) return json({ ok: false, message: '找不到订单' }, 404);
+
+  if (order.status !== 'paid' && mbdConfigured(env)) {
+    const now = Date.now();
+    const last = Number(order.last_query_at || 0);
+    if (!last || now - last >= QUERY_MIN_INTERVAL_MS) {
+      await env.DB.prepare('UPDATE orders SET last_query_at = ? WHERE out_trade_no = ?').bind(now, outTradeNo).run();
+      const verified = await verifyPaidOrder(env, outTradeNo);
+      if (verified.ok) await unlockPaidOrder(env, outTradeNo);
+    }
+  }
+
+  const fresh = await env.DB.prepare('SELECT status FROM orders WHERE out_trade_no = ?').bind(outTradeNo).first();
+  const freshUser = await env.DB.prepare('SELECT unlocked FROM users WHERE id = ?').bind(user.id).first();
   return json({
     ok: true,
-    out_trade_no: order.out_trade_no,
-    status: order.status,
-    unlocked: !!user.unlocked || order.status === 'paid'
+    out_trade_no: outTradeNo,
+    status: fresh ? fresh.status : order.status,
+    unlocked: !!(freshUser && freshUser.unlocked) || (fresh && fresh.status === 'paid')
   });
 }
 
 async function handleRedeem(request, env) {
   const user = await currentUser(request, env);
-  if (!user) return json({ ok: false, message: '请先登录' }, 401);
+  if (!user) return json({ ok: false, message: '请先登录或注册' }, 401);
+  if (await enforceLimits(request, env, 'REDEEM', user.id)) {
+    return json({ ok: false, message: '尝试次数过多，请稍后再试' }, 429);
+  }
 
   const body = await readJson(request) || {};
   const raw = String(body.code || '').trim();
@@ -320,15 +436,16 @@ async function handleWebhook(request, env) {
     return json({ ok: true, ignored: true });
   }
   if (!mbdConfigured(env)) {
-    return json({ ok: false, message: '面包多尚未配置，无法核实订单。' }, 503);
+    return json({ ok: false, message: '支付暂未开放' }, 503);
   }
   const outTradeNo = String(body.data.out_trade_no);
   try {
     const result = await unlockPaidOrder(env, outTradeNo);
-    if (!result.ok) return json({ ok: true, unlocked: false, reason: result.reason });
+    if (result.temporary) return json({ ok: false, message: '暂时无法核实订单' }, 503);
+    if (!result.ok) return json({ ok: true, unlocked: false });
     return json({ ok: true, unlocked: true, duplicate: !!result.duplicate });
-  } catch (err) {
-    return json({ ok: false, message: err.message }, 500);
+  } catch {
+    return json({ ok: false, message: '暂时无法核实订单' }, 503);
   }
 }
 
@@ -352,6 +469,8 @@ export async function handleRequest(request, env) {
       response = await handleLogout(request, env);
     } else if (path === '/api/me' && request.method === 'GET') {
       response = await handleMe(request, env);
+    } else if (path === '/api/password' && request.method === 'POST') {
+      response = await handleChangePassword(request, env);
     } else if (path === '/api/orders' && request.method === 'POST') {
       response = await handleCreateOrder(request, env);
     } else if (path === '/api/orders/status' && request.method === 'GET') {
@@ -365,8 +484,8 @@ export async function handleRequest(request, env) {
     } else {
       response = json({ ok: false, message: 'Not found' }, 404);
     }
-  } catch (err) {
-    response = json({ ok: false, message: err.message || 'server error' }, 500);
+  } catch {
+    response = json({ ok: false, message: '暂时无法连接，请稍后再试' }, 500);
   }
 
   return withCors(request, env, response);

@@ -2082,12 +2082,6 @@ details.wallbox[open] .wall-sum-right::after {
   max-width: 400px;
 }
 
-.pay-box .redeem-box {
-  margin-top: 0;
-  padding-top: 0;
-  border-top: 0;
-}
-
 .account-box {
   margin: 14px 0 0;
   padding: 12px;
@@ -2137,11 +2131,95 @@ details.wallbox[open] .wall-sum-right::after {
 }
 
 .account-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 12px;
+  background: #fff;
   letter-spacing: 0;
   text-transform: none;
   font-weight: 500;
-  min-height: 44px;
   font-size: 15px;
+}
+
+.account-input:focus {
+  border-color: var(--red);
+  outline: none;
+}
+
+.pass-wrap {
+  position: relative;
+}
+
+.pass-wrap .account-input {
+  padding-right: 58px;
+}
+
+.pass-toggle {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 6px;
+}
+
+.logged-panel,
+.password-panel {
+  margin-top: 4px;
+}
+
+#headerAccountBtn {
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-bottom: 12px;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+.account-bar span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.text-btn {
+  border: 0;
+  background: transparent;
+  color: var(--red);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 4px 0;
+}
+
+.password-panel {
+  display: grid;
+  gap: 8px;
+}
+
+.pay-box .redeem-box {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 
 .account-actions,
@@ -2592,5 +2670,34 @@ details.wallbox[open] .wall-sum-right::after {
   .account-actions .btn {
     min-height: 40px;
     font-size: 13px;
+  }
+}
+
+@media (max-width: 390px) {
+  .brand-text strong {
+    white-space: nowrap;
+    font-size: 15px;
+  }
+}
+
+@media (max-width: 360px) {
+  .modal {
+    padding: 10px 8px;
+  }
+  #genderBtn {
+    display: none;
+  }
+  .pay-box {
+    padding: 18px 12px 14px;
+  }
+  .pay-title {
+    font-size: 22px;
+  }
+  .header-actions .pill-btn {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+  #headerAccountBtn {
+    max-width: 72px;
   }
 }

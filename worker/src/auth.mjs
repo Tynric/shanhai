@@ -2,7 +2,7 @@ const USERNAME_RE = /^[a-zA-Z0-9_\u4e00-\u9fff]{3,24}$/;
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export function normalizeUsername(raw) {
-  return String(raw || '').trim();
+  return String(raw || '').trim().toLowerCase();
 }
 
 export function validateCredentials(username, password) {
@@ -22,7 +22,12 @@ export function parseCookies(header) {
     if (idx < 1) return;
     const key = part.slice(0, idx).trim();
     const value = part.slice(idx + 1).trim();
-    if (key) out[key] = decodeURIComponent(value);
+    if (!key) return;
+    try {
+      out[key] = decodeURIComponent(value);
+    } catch {
+      // Malformed cookie values are ignored and treated as logged out.
+    }
   });
   return out;
 }

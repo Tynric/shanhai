@@ -61,14 +61,17 @@ const send = (method, params = {}) => new Promise(resolve => {
   ws.send(JSON.stringify({ id: next, method, params }));
 });
 
-await send('Emulation.setDeviceMetricsOverride', {
-  width: 390,
-  height: 844,
-  deviceScaleFactor: 2,
-  mobile: true
-});
 await send('Page.enable');
 await send('Runtime.enable');
+
+async function setViewport(width, height) {
+  await send('Emulation.setDeviceMetricsOverride', {
+    width,
+    height,
+    deviceScaleFactor: 2,
+    mobile: true
+  });
+}
 
 async function evaluate(expression) {
   const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
@@ -82,55 +85,52 @@ async function shot(name) {
   console.log(file);
 }
 
-await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
-await new Promise(r => setTimeout(r, 1400));
-await evaluate(`document.getElementById('headerPayBtn').click()`);
-await new Promise(r => setTimeout(r, 400));
-await shot('unlock-modal-mobile.png');
+async function openHome() {
+  await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+  await new Promise(r => setTimeout(r, 1400));
+}
 
-await evaluate(`document.getElementById('tabLogin').click()`);
-await new Promise(r => setTimeout(r, 200));
-await shot('login-mobile.png');
+async function openModal() {
+  await evaluate(`document.getElementById('headerPayBtn').click()`);
+  await new Promise(r => setTimeout(r, 350));
+}
 
-await evaluate(`document.getElementById('tabRegister').click()`);
-await new Promise(r => setTimeout(r, 200));
-await shot('register-mobile.png');
-
-await evaluate(`document.getElementById('tabLogin').click()`);
-await evaluate(`(() => { const el = document.getElementById('unlockcode'); el.value = 'SH26-TEST-CODE'; el.focus(); })()`);
-await new Promise(r => setTimeout(r, 200));
-await shot('redeem-input-mobile.png');
+for (const width of [390, 360]) {
+  const height = width === 360 ? 640 : 844;
+  await setViewport(width, height);
+  await openHome();
+  await openModal();
+  await shot(`modal-logged-out-${width}.png`);
+  await evaluate(`document.getElementById('tabRegister').click()`);
+  await new Promise(r => setTimeout(r, 200));
+  await shot(`modal-register-${width}.png`);
+}
 
 const username = `shot${Date.now()}`;
+await setViewport(390, 844);
+await openHome();
 await evaluate(`
-  (async () => {
-    await fetch('/api/register', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: ${JSON.stringify(username)}, password: 'password1' })
-    });
-    const order = await fetch('/api/orders', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ payway: 'alipay' })
-    }).then(r => r.json());
-    await fetch('/mock-mbd/seed', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ out_trade_no: order.out_trade_no, amount: 99, state: 1 })
-    });
-    await fetch('/api/mbd/webhook', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: 'charge_succeeded', data: { out_trade_no: order.out_trade_no, amount: 99 } })
-    });
-  })()
+  fetch('/api/register', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: ${JSON.stringify(username)}, password: 'password1' })
+  })
 `);
-await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
-await new Promise(r => setTimeout(r, 1400));
-await shot('paid-unlocked-mobile.png');
+await openHome();
+await shot('account-entry-390.png');
+await evaluate(`document.getElementById('headerAccountBtn').click()`);
+await new Promise(r => setTimeout(r, 350));
+await shot('modal-logged-in-390.png');
+await evaluate(`document.getElementById('changePassOpenBtn').click()`);
+await new Promise(r => setTimeout(r, 250));
+await shot('change-password-390.png');
+
+await setViewport(360, 640);
+await openHome();
+await evaluate(`document.getElementById('headerAccountBtn').click()`);
+await new Promise(r => setTimeout(r, 350));
+await shot('modal-logged-in-360.png');
 
 ws.close();
 chrome.kill('SIGKILL');

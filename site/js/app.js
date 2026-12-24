@@ -160,34 +160,38 @@
 
   function renderAccountBox() {
     const status = $('accountStatus');
-    const fields = $('accountFields');
+    const accountBox = $('accountBox');
+    const loggedPanel = $('loggedPanel');
+    const passwordPanel = $('passwordPanel');
     const loginBtn = $('loginBtn');
     const registerBtn = $('registerBtn');
-    const logoutBtn = $('logoutBtn');
-    const tabs = $('accountTabs');
     if (!status) return;
+    const changing = ACCOUNT.loggedIn && accountMode === 'password';
+    if (passwordPanel) passwordPanel.hidden = !changing;
     if (ACCOUNT.loggedIn) {
-      status.hidden = false;
-      status.textContent = ACCOUNT.unlocked ? `${ACCOUNT.username} · 已解锁` : `已登录 ${ACCOUNT.username}`;
-      fields.hidden = true;
-      tabs.hidden = true;
-      loginBtn.hidden = true;
-      registerBtn.hidden = true;
-      logoutBtn.hidden = false;
+      accountBox.hidden = true;
+      loggedPanel.hidden = changing;
+      $('accountName').textContent = ACCOUNT.username;
     } else {
-      status.hidden = true;
-      fields.hidden = false;
-      tabs.hidden = false;
+      accountBox.hidden = changing;
+      loggedPanel.hidden = true;
+      status.hidden = false;
+      status.textContent = '请先登录或注册';
       loginBtn.hidden = accountMode !== 'login';
       registerBtn.hidden = accountMode !== 'register';
-      logoutBtn.hidden = true;
       $('tabLogin').classList.toggle('on', accountMode === 'login');
       $('tabRegister').classList.toggle('on', accountMode === 'register');
+    }
+    const headerBtn = $('headerAccountBtn');
+    if (headerBtn) {
+      headerBtn.hidden = !ACCOUNT.loggedIn;
+      headerBtn.textContent = ACCOUNT.loggedIn ? ACCOUNT.username : '账户';
+      headerBtn.title = ACCOUNT.loggedIn ? ACCOUNT.username : '账户';
     }
   }
 
   function setAccountMode(mode) {
-    accountMode = mode === 'register' ? 'register' : 'login';
+    accountMode = mode === 'register' || mode === 'password' ? mode : 'login';
     renderAccountBox();
   }
 
@@ -304,7 +308,7 @@
     if (!trimmed) return { ok: false, reason: '请输入兑换码' };
     const norm = normalizeCode(trimmed);
     if (norm.length < 8) return { ok: false, reason: '兑换码不完整' };
-    if (!ACCOUNT.loggedIn) return { ok: false, reason: '请先登录' };
+    if (!ACCOUNT.loggedIn) return { ok: false, reason: '请先登录或注册' };
     try {
       const { res, data } = await api('/api/redeem', {
         method: 'POST',
@@ -322,12 +326,13 @@
     const t = targetId ? testMeta(targetId) : null;
 
     $('paytitle').textContent = t ? `解锁「${t.title}」` : '解锁全部测试';
-    $('payDesc').textContent = `¥${CFG.price || '0.99'} 解锁全部测试`;
+    $('payDesc').textContent = `¥${CFG.price || '0.99'} · 永久有效`;
 
     $('paystatus').textContent = '';
     $('paystatus').className = 'status-msg';
     $('payChannelNotice').hidden = true;
     $('unlockcode').value = '';
+    if (accountMode === 'password') accountMode = 'login';
     renderAccountBox();
 
     $('paymodal').hidden = false;
@@ -358,7 +363,7 @@
       applyAccountUnlock();
       closePay();
       renderHome();
-      showToast(`🎉 已成功解锁全部 ${CATALOG.tests.length} 套测试与全部工笔图鉴！`, 3400);
+      showToast('已解锁', 3400);
       if (payTarget) {
         const goId = payTarget;
         payTarget = null;
@@ -725,6 +730,12 @@
   function renderHeader() {
     const gMap = { f: '女', m: '男', n: '中性' };
     $('genderBtn').textContent = `措辞：${gMap[COL.gender] || '未设置'}`;
+    const accountBtn = $('headerAccountBtn');
+    if (accountBtn) {
+      accountBtn.hidden = !ACCOUNT.loggedIn;
+      accountBtn.textContent = ACCOUNT.loggedIn ? ACCOUNT.username : '账户';
+      accountBtn.title = ACCOUNT.loggedIn ? ACCOUNT.username : '账户';
+    }
     const payBtn = $('headerPayBtn');
     if (COL.paid) {
       payBtn.textContent = '已解锁全部 ✓';
@@ -1905,6 +1916,7 @@
       if (COL.paid) showToast(`您已解锁全部 ${CATALOG.tests.length} 套测试与全部工笔图鉴！`);
       else renderPayModal(null);
     });
+    $('headerAccountBtn').addEventListener('click', () => renderPayModal(null));
 
     const si = $('searchInput');
     si.addEventListener('input', () => { curSearch = si.value.trim(); renderHome(); });
@@ -1924,7 +1936,6 @@
     $('saveCloseBtn').addEventListener('click', () => { $('savebox').hidden = true; });
 
     $('payCloseX').addEventListener('click', closePay);
-    $('payLaterBtn').addEventListener('click', closePay);
     $('submitCodeBtn').addEventListener('click', () => handleSubmitCode());
     $('unlockcode').addEventListener('keydown', e => { if (e.key === 'Enter') handleSubmitCode(); });
     $('tabLogin').addEventListener('click', () => setAccountMode('login'));
@@ -1932,10 +1943,24 @@
     $('loginBtn').addEventListener('click', () => submitAccount('login'));
     $('registerBtn').addEventListener('click', () => submitAccount('register'));
     $('logoutBtn').addEventListener('click', logoutAccount);
+    $('changePassOpenBtn').addEventListener('click', () => setAccountMode('password'));
+    $('changePassBackBtn').addEventListener('click', () => setAccountMode('login'));
+    $('changePassBtn').addEventListener('click', submitPasswordChange);
     $('payAliBtn').addEventListener('click', () => startPay('alipay'));
     $('payWxBtn').addEventListener('click', () => startPay('wechat'));
     $('payXhsBtn').addEventListener('click', showXhsNotice);
-    $('accountPass').addEventListener('keydown', e => { if (e.key === 'Enter') submitAccount('login'); });
+    $('accountPass').addEventListener('keydown', e => {
+      if (e.key === 'Enter') submitAccount(accountMode === 'register' ? 'register' : 'login');
+    });
+    document.querySelectorAll('.pass-toggle').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const input = $(btn.dataset.target);
+        if (!input) return;
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        btn.textContent = show ? '隐藏' : '显示';
+      });
+    });
 
     $('modal').addEventListener('click', e => { if (e.target === $('modal')) closeModal(); });
     $('paymodal').addEventListener('click', e => { if (e.target === $('paymodal')) closePay(); });
@@ -1966,20 +1991,53 @@
         body: JSON.stringify({ username, password })
       });
       if (!res.ok || !data || !data.ok) {
-        statusEl.textContent = (data && data.message) || '请重试';
+        statusEl.textContent = (data && data.message) || '暂时无法连接，请稍后再试';
         statusEl.className = 'status-msg err';
         return;
       }
       $('accountPass').value = '';
       await refreshAccount();
+      if (!ACCOUNT.loggedIn) {
+        statusEl.textContent = '暂时无法连接，请稍后再试';
+        statusEl.className = 'status-msg err';
+        return;
+      }
       renderHome();
-      statusEl.textContent = ACCOUNT.unlocked ? '已解锁' : '已登录';
+      statusEl.textContent = '';
       if (ACCOUNT.unlocked) {
         closePay();
         showToast('已解锁');
       }
     } catch {
-      statusEl.textContent = '暂时无法连接';
+      statusEl.textContent = '暂时无法连接，请稍后再试';
+      statusEl.className = 'status-msg err';
+    }
+  }
+
+  async function submitPasswordChange() {
+    const statusEl = $('paystatus');
+    statusEl.textContent = '保存中…';
+    statusEl.className = 'status-msg';
+    try {
+      const { res, data } = await api('/api/password', {
+        method: 'POST',
+        body: JSON.stringify({
+          currentPassword: $('currentPass').value,
+          newPassword: $('newPass').value
+        })
+      });
+      if (!res.ok || !data || !data.ok) {
+        statusEl.textContent = (data && data.message) || '暂时无法连接，请稍后再试';
+        statusEl.className = 'status-msg err';
+        return;
+      }
+      $('currentPass').value = '';
+      $('newPass').value = '';
+      await refreshAccount();
+      setAccountMode('login');
+      statusEl.textContent = '已保存';
+    } catch {
+      statusEl.textContent = '暂时无法连接，请稍后再试';
       statusEl.className = 'status-msg err';
     }
   }
@@ -1995,8 +2053,8 @@
   function showXhsNotice() {
     const notice = $('payChannelNotice');
     const shop = CFG.xhsShopUrl && /^https?:\/\//i.test(CFG.xhsShopUrl) ? CFG.xhsShopUrl : '';
-    if (shop) window.open(shop, '_blank', 'noopener,noreferrer');
-    notice.textContent = '小红书付款后会收到兑换码';
+    if (shop) location.href = shop;
+    notice.textContent = '小红书购买后获得兑换码';
     notice.hidden = false;
   }
 
@@ -2004,7 +2062,7 @@
     const notice = $('payChannelNotice');
     notice.hidden = false;
     if (!ACCOUNT.loggedIn) {
-      notice.textContent = '请先登录';
+      notice.textContent = '请先登录或注册';
       return;
     }
     notice.textContent = '正在下单…';
@@ -2024,9 +2082,9 @@
         notice.textContent = (data && data.message) || '暂时无法付款';
         return;
       }
-      notice.textContent = '请完成付款';
-      if (data.url) window.open(data.url, '_blank', 'noopener,noreferrer');
-      pollOrder(data.out_trade_no);
+      notice.textContent = '付款完成后自动解锁';
+      try { sessionStorage.setItem('shanhai-pending-order', data.out_trade_no || ''); } catch {}
+      if (data.url) location.href = data.url;
     } catch {
       notice.textContent = '暂时无法付款';
     }
@@ -2034,7 +2092,7 @@
 
   function pollOrder(outTradeNo) {
     if (!outTradeNo) return;
-    let left = 20;
+    let left = 40;
     const tick = async () => {
       left -= 1;
       try {
@@ -2097,8 +2155,13 @@
     if (params.get('paid') === '1') {
       await refreshAccount();
       renderHome();
+      let pending = '';
+      try { pending = sessionStorage.getItem('shanhai-pending-order') || ''; } catch {}
       if (ACCOUNT.unlocked) showToast('已解锁');
-      else renderPayModal(null);
+      else {
+        renderPayModal(null);
+        if (pending) pollOrder(pending);
+      }
       history.replaceState(null, '', location.pathname + (location.hash || '#/'));
     } else if (urlCode && !COL.paid) {
       renderPayModal(null);
