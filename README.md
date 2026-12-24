@@ -1,0 +1,48 @@
+# 山海图鉴 · 东方美学趣味心理测试合集
+
+在线访问：[https://test.tynriclab.cv](https://test.tynriclab.cv)
+
+33 套原创趣味心理测试 + 280 幅工笔插画图鉴，纯静态多资源按需懒加载架构（首屏体积 < 80 KB），支持高清结果卡海报生成（带真二维码）、双人契合对比卡、性别措辞自适应、私密测试不留痕保存以及正规内购发码解锁体系。
+
+## 目录结构
+
+```text
+site/                     # GitHub Pages 自动部署根目录
+├── index.html            # 主页面骨架
+├── css/style.css         # 统一新中式图鉴设计系统（响应式全端适配）
+├── js/
+│   ├── config.js         # 商业化配置（购买链接、价格、客服、验码配置）
+│   ├── qr.js             # 零依赖纯前端二维码矩阵绘制模块
+│   └── app.js            # 核心前端引擎（路由、答题、计分、海报、验码）
+├── data/
+│   ├── catalog.json      # 33 套测试目录与精选封面
+│   ├── atlas.json        # 280 幅图鉴墙轻量索引
+│   ├── code_hashes.json  # 解锁码 SHA-256 摘要白名单（可安全公开）
+│   └── tests/*.json      # 33 套独立题库（点击后按需懒加载）
+└── assets/img/           # 全部 328 幅统一规格 WebP 工笔与审美插画
+tools/
+└── generate_codes.mjs    # 批量生成卡密与更新 SHA-256 哈希白名单工具
+private_codes/            # 本地明文卡密目录（已在 .gitignore 中排除，不会上传）
+```
+
+## 开通正式收款与自动发码（3 步上手）
+
+本项目适配个人免营业执照收款方案（支持 **爱发电 / 面包多 / 独角数卡等发卡平台**，微信 / 支付宝付款后自动发解锁码）：
+
+1. **批量生成卡密**
+   ```bash
+   # 生成 1000 个全新解锁码（或加 --append 追加批次）
+   node tools/generate_codes.mjs --count 1000 --prefix SH26
+   ```
+   运行后会生成：
+   - `private_codes/codes_*.txt`：纯明文卡密列表（已被 `.gitignore` 保护，绝不泄露到公开仓库），直接导入爱发电 / 面包多 / 发卡平台商品的「自动发货卡密库存」；
+   - `private_codes/codes_*.csv`：附带一键解锁链接 `https://test.tynriclab.cv/?code=SH26-XXXX-XXXX`，买家点击即可自动解锁；
+   - `site/data/code_hashes.json`：仅保存不可逆的 SHA-256 摘要，安全提交到仓库即可。
+
+2. **填写你的商品购买链接**
+   编辑 [`site/js/config.js`](site/js/config.js)，将你在爱发电 / 面包多 / 发卡平台创建好的 ¥0.99 商品链接填入 `channels[].url`，并更新 `supportContact` 客服联系方式。
+
+3. **推送自动上线**
+   提交 `site/js/config.js` 与 `site/data/code_hashes.json` 到 `main` 分支，GitHub Actions 会自动将 `site/` 部署到 `https://test.tynriclab.cv`。
+
+> 进阶：如后续自建了 Cloudflare Worker / Vercel 在线验单接口，只需将接口地址填入 `site/js/config.js` 的 `verifyEndpoint`，即可无缝切换为服务端核销（并保留本地白名单降级）。

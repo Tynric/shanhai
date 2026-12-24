@@ -1,0 +1,5 @@
+# Local plaintext unlock codes (NEVER commit to public repo!)
+private_codes/
+*.secret.json
+.DS_Store
+node_modules/
