@@ -203,46 +203,32 @@
   <div class="modal" id="paymodal" role="dialog" aria-modal="true" aria-labelledby="paytitle" hidden>
     <div class="modal-box pay-box">
       <button type="button" class="modal-x" id="payCloseX" aria-label="关闭解锁窗口">×</button>
-      <div class="eyebrow">解锁全站图鉴</div>
-      <h3 class="pay-title" id="paytitle">解锁全部 34 套测试</h3>
-      <p class="pay-desc" id="payDesc">你已体验完免费试测，该测试可永久免费重测。买断解锁后立即可畅测全部 34 套原创测试并点亮 288 幅完整工笔图鉴。</p>
-
-      <div class="price-banner">
-        <div class="price-main">
-          <span class="yen">¥</span><span class="price-num" id="payPriceNum">0.99</span>
-          <span class="price-orig" id="payOrigPrice">¥9.90</span>
-        </div>
-        <div class="price-meta">
-          <strong>一次买断 · 永久有效</strong>
-          <span>含全部 34 套测试 + 288 幅高清工笔图鉴</span>
-        </div>
-      </div>
-
-      <div class="pay-steps">
-        <div class="pay-step"><span>1</span>选择下方渠道付款</div>
-        <div class="pay-step"><span>2</span>自动获取专属解锁码</div>
-        <div class="pay-step"><span>3</span>填入下方立即全站解锁</div>
-      </div>
-
-      <div id="payChannels" class="pay-channels"></div>
-
-      <div class="wechat-pay-box" style="text-align:center;margin:16px 0">
-        <p style="margin:0 0 8px"><strong>微信扫码支付 ¥0.99</strong></p>
-        <img src="assets/img/wechat-pay-099.jpg" alt="微信收款码 ¥0.99" style="width:220px;max-width:80%;border-radius:12px">
-        <p style="margin:8px 0 0;font-size:13px;opacity:.75">长按识别二维码付款，支付后截图发客服微信领取解锁码</p>
-      </div>
-      <p id="payChannelNotice" class="pay-notice" role="status" hidden></p>
-
+      <h3 class="pay-title" id="paytitle">解锁全部测试</h3>
+      <p class="pay-desc" id="payDesc">¥0.99 一次解锁，全部测试都能测，永久有效。</p>
       <div class="redeem-box">
-        <label class="redeem-label" for="unlockcode"><strong>已有解锁码？</strong>输入后立即解锁全部测试</label>
+        <label class="redeem-label" for="unlockcode"><strong>填写兑换码</strong></label>
         <div class="redeem-row">
           <input class="codeinput" id="unlockcode" type="text" placeholder="如 SH26-XXXX-XXXX" autocomplete="off" spellcheck="false">
           <button type="button" class="btn primary redeem-btn" id="submitCodeBtn">验证解锁</button>
         </div>
         <p id="paystatus" class="status-msg" role="status"></p>
-        <p class="redeem-tip">提示：解锁码不区分大小写，支持直接粘贴带横杠或纯字符。状态存于当前设备浏览器，请妥善保留您的解锁码以便换机恢复。<span id="paySupport"></span></p>
       </div>
-
+      <p style="text-align:center;font-size:13px;opacity:.7;margin:14px 0 8px">没有兑换码？选择支付方式 ¥0.99</p>
+      <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+        <button type="button" class="btn ghost" onclick="document.getElementById('wxqr').style.display='block'">微信支付</button>
+        <button type="button" class="btn ghost" onclick="document.getElementById('aliqr').style.display='block'">支付宝支付</button>
+        <button type="button" class="btn ghost">小红书购买</button>
+      </div>
+      <div id="wxqr" style="display:none;text-align:center;margin-top:12px">
+        <img src="assets/img/wechat-pay-099.jpg" alt="微信收款码" style="width:180px;max-width:70%;border-radius:12px">
+        <p style="font-size:12px;opacity:.75">长按识别付款，截图发客服领取兑换码</p>
+      </div>
+      <div id="aliqr" style="display:none;text-align:center;margin-top:12px">
+        <img src="assets/img/alipay-pay-099.jpg" alt="支付宝收款码" style="width:180px;max-width:70%;border-radius:12px">
+        <p style="font-size:12px;opacity:.75">长按识别付款，截图发客服领取兑换码</p>
+      </div>
+      <div id="payChannels" class="pay-channels" hidden></div>
+      <p id="payChannelNotice" class="pay-notice" role="status" hidden></p>
       <button type="button" class="btn ghost full" id="payLaterBtn">先不解锁，返回继续逛</button>
     </div>
   </div>
