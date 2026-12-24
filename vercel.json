@@ -2,14 +2,32 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "outputDirectory": "site",
   "cleanUrls": true,
-  "rewrites": [
+  "routes": [
     {
-      "source": "/api/:path*",
-      "destination": "https://WORKER_HOST/api/:path*"
+      "src": "/api/(.*)",
+      "dest": "https://WORKER_HOST/api/$1",
+      "transforms": [
+        {
+          "type": "request.headers",
+          "op": "set",
+          "target": { "key": "x-origin-secret" },
+          "args": "$ORIGIN_SECRET",
+          "env": ["ORIGIN_SECRET"]
+        }
+      ]
     },
     {
-      "source": "/pay/go",
-      "destination": "https://WORKER_HOST/pay/go"
+      "src": "/pay/go",
+      "dest": "https://WORKER_HOST/pay/go",
+      "transforms": [
+        {
+          "type": "request.headers",
+          "op": "set",
+          "target": { "key": "x-origin-secret" },
+          "args": "$ORIGIN_SECRET",
+          "env": ["ORIGIN_SECRET"]
+        }
+      ]
     }
   ],
   "headers": [

@@ -39,7 +39,7 @@ MBD_MOCK=1 node server/local.mjs
 
 密钥只放环境变量，参见 `.env.example` 与 `.dev.vars.example`。明文兑换码只放在 `private_codes/`，哈希白名单在 `private/code_hashes.json`，都不要放进 `site/`。
 
-上线时把 `vercel.json` 里的 `WORKER_HOST` 换成实际 Worker 域名，让 `/api` 和 `/pay/go` 与网站同域，会话 Cookie 才能带上。注册不收集邮箱，因此没有邮箱找回密码。
+上线时把 `vercel.json` 里的 `WORKER_HOST` 换成实际 Worker 域名，让 `/api` 和 `/pay/go` 与网站同域，会话 Cookie 才能带上。同时在 Vercel 和 Worker 配置同一个 `ORIGIN_SECRET`。Vercel 回源时会覆盖写入 `x-origin-secret`，Worker 只有核对通过后才采用 Vercel 提供的访客 IP（`x-real-ip` / `x-forwarded-for`）。没有可信 IP 时只按账户限流。注册不收集邮箱，因此没有邮箱找回密码。
 
 ## 开通正式收款与自动发码（3 步上手）
 

@@ -62,8 +62,36 @@ function expectedAmount(env) {
   return Number.isFinite(n) ? n : PRODUCT_AMOUNT_FEN;
 }
 
-function clientIp(request) {
-  return request.headers.get('CF-Connecting-IP') || 'unknown';
+function safeEqual(a, b) {
+  const left = String(a || '');
+  const right = String(b || '');
+  if (!left || left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i++) diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return diff === 0;
+}
+
+function firstIp(value) {
+  const ip = String(value || '').split(',')[0].trim();
+  return ip || '';
+}
+
+function clientIp(request, env) {
+  if (env.TRUST_LOCAL_REMOTE_IP === '1') {
+    const localIp = firstIp(request.headers.get('x-local-remote-ip'));
+    if (localIp) return localIp;
+  }
+  const secret = env.ORIGIN_SECRET || '';
+  if (secret && safeEqual(request.headers.get('x-origin-secret'), secret)) {
+    // Vercel docs for external rewrites: x-real-ip and x-forwarded-for are the visitor IP,
+    // and Vercel overwrites client-supplied forwarding headers. Trust them only with the
+    // origin secret that Vercel itself sets and that replaces any client value.
+    return firstIp(request.headers.get('x-real-ip'))
+      || firstIp(request.headers.get('x-vercel-forwarded-for'))
+      || firstIp(request.headers.get('x-forwarded-for'))
+      || '';
+  }
+  return '';
 }
 
 function limitValue(env, name, fallback) {
@@ -93,8 +121,9 @@ async function hitRateLimit(env, key, max, windowMs) {
 }
 
 function limitConfig(request, env, action, accountKey) {
+  const ip = clientIp(request, env);
   return {
-    ipKey: `${action}:ip:${clientIp(request)}`,
+    ipKey: ip ? `${action}:ip:${ip}` : '',
     acctKey: accountKey ? `${action}:acct:${accountKey}` : '',
     windowMs: 15 * 60 * 1000,
     ipMax: limitValue(env, `RATE_LIMIT_${action}_IP`, action === 'REGISTER' ? 30 : 40),
@@ -104,21 +133,21 @@ function limitConfig(request, env, action, accountKey) {
 
 async function enforceLimits(request, env, action, accountKey) {
   const cfg = limitConfig(request, env, action, accountKey);
-  if (await hitRateLimit(env, cfg.ipKey, cfg.ipMax, cfg.windowMs)) return true;
+  if (cfg.ipKey && await hitRateLimit(env, cfg.ipKey, cfg.ipMax, cfg.windowMs)) return true;
   if (cfg.acctKey && await hitRateLimit(env, cfg.acctKey, cfg.acctMax, cfg.windowMs)) return true;
   return false;
 }
 
 async function loginLimited(request, env, username) {
   const cfg = limitConfig(request, env, 'LOGIN', username);
-  if (await readRateCount(env, cfg.ipKey, cfg.windowMs) >= cfg.ipMax) return true;
+  if (cfg.ipKey && await readRateCount(env, cfg.ipKey, cfg.windowMs) >= cfg.ipMax) return true;
   if (cfg.acctKey && await readRateCount(env, cfg.acctKey, cfg.windowMs) >= cfg.acctMax) return true;
   return false;
 }
 
 async function recordLoginFailure(request, env, username) {
   const cfg = limitConfig(request, env, 'LOGIN', username);
-  await hitRateLimit(env, cfg.ipKey, cfg.ipMax + 1, cfg.windowMs);
+  if (cfg.ipKey) await hitRateLimit(env, cfg.ipKey, cfg.ipMax + 1, cfg.windowMs);
   if (cfg.acctKey) await hitRateLimit(env, cfg.acctKey, cfg.acctMax + 1, cfg.windowMs);
 }
 

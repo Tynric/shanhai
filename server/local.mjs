@@ -64,6 +64,8 @@ export function startLocalServer(options = {}) {
     PRODUCT_AMOUNT_FEN: String(options.amountFen || process.env.PRODUCT_AMOUNT_FEN || 99),
     COOKIE_SECURE: '',
     COOKIE_CROSS_SITE: '',
+    TRUST_LOCAL_REMOTE_IP: options.trustLocalIp === false ? '' : '1',
+    ORIGIN_SECRET: options.originSecret || '',
     ...(options.rateLimits || {})
   };
 
@@ -77,7 +79,7 @@ export function startLocalServer(options = {}) {
         return;
       }
       if (url.pathname.startsWith('/api/') || url.pathname === '/pay/go') {
-        const request = await toFetchRequest(req, url);
+        const request = await toFetchRequest(req, url, env.TRUST_LOCAL_REMOTE_IP === '1');
         const response = await handleRequest(request, env);
         await writeFetchResponse(res, response);
         return;
@@ -97,13 +99,19 @@ export function startLocalServer(options = {}) {
   });
 }
 
-async function toFetchRequest(req, url) {
+async function toFetchRequest(req, url, trustLocalIp = false) {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   const body = chunks.length ? Buffer.concat(chunks) : undefined;
+  const headers = new Headers(req.headers);
+  headers.delete('x-local-remote-ip');
+  if (trustLocalIp) {
+    const remote = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+    if (remote) headers.set('x-local-remote-ip', remote);
+  }
   return new Request(url, {
     method: req.method,
-    headers: req.headers,
+    headers,
     body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body
   });
 }

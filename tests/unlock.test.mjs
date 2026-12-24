@@ -422,6 +422,94 @@ test('login rate limit works', async () => {
   }
 });
 
+test('without a trusted IP, one account lockout does not block another user', async () => {
+  const limited = await startLocalServer({
+    port: 4195,
+    sqlitePath: path.join(tmpDir, 'noip.sqlite'),
+    mock: true,
+    appId: 'mock-app',
+    appKey: 'mock-key',
+    trustLocalIp: false,
+    rateLimits: { RATE_LIMIT_LOGIN_IP: 3, RATE_LIMIT_LOGIN_ACCOUNT: 50 }
+  });
+  try {
+    const limitedBase = `http://127.0.0.1:${limited.port}`;
+    const alice = `alice${Date.now()}`;
+    const bob = `bob${Date.now()}`;
+    await api(limitedBase, cookieJar(), '/api/register', {
+      method: 'POST',
+      body: JSON.stringify({ username: alice, password: 'password1' })
+    });
+    await api(limitedBase, cookieJar(), '/api/register', {
+      method: 'POST',
+      body: JSON.stringify({ username: bob, password: 'password1' })
+    });
+    for (let i = 0; i < 3; i++) {
+      await api(limitedBase, cookieJar(), '/api/login', {
+        method: 'POST',
+        body: JSON.stringify({ username: alice, password: 'wrong-password' })
+      });
+    }
+    const bobLogin = await api(limitedBase, cookieJar(), '/api/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: bob, password: 'password1' })
+    });
+    assert.equal(bobLogin.res.status, 200);
+    assert.equal(bobLogin.data.ok, true);
+  } finally {
+    await limited.close();
+  }
+});
+
+test('forged forwarding headers do not move the request into a different bucket', async () => {
+  const limited = await startLocalServer({
+    port: 4196,
+    sqlitePath: path.join(tmpDir, 'forgeip.sqlite'),
+    mock: true,
+    appId: 'mock-app',
+    appKey: 'mock-key',
+    originSecret: 'test-origin-secret',
+    rateLimits: { RATE_LIMIT_LOGIN_IP: 2, RATE_LIMIT_LOGIN_ACCOUNT: 50 }
+  });
+  try {
+    const limitedBase = `http://127.0.0.1:${limited.port}`;
+    const username = `fg${Date.now()}`;
+    await api(limitedBase, cookieJar(), '/api/register', {
+      method: 'POST',
+      body: JSON.stringify({ username, password: 'password1' })
+    });
+    await api(limitedBase, cookieJar(), '/api/login', {
+      method: 'POST',
+      headers: {
+        'X-Forwarded-For': '9.9.9.9',
+        'X-Real-IP': '9.9.9.9',
+        'X-Origin-Secret': 'wrong-secret'
+      },
+      body: JSON.stringify({ username, password: 'wrong-password' })
+    });
+    await api(limitedBase, cookieJar(), '/api/login', {
+      method: 'POST',
+      headers: {
+        'X-Forwarded-For': '8.8.8.8',
+        'X-Real-IP': '8.8.8.8',
+        'X-Origin-Secret': 'wrong-secret'
+      },
+      body: JSON.stringify({ username, password: 'wrong-password' })
+    });
+    const third = await api(limitedBase, cookieJar(), '/api/login', {
+      method: 'POST',
+      headers: {
+        'X-Forwarded-For': '7.7.7.7',
+        'X-Real-IP': '7.7.7.7'
+      },
+      body: JSON.stringify({ username, password: 'password1' })
+    });
+    assert.equal(third.res.status, 429);
+  } finally {
+    await limited.close();
+  }
+});
+
 test('forged X-Forwarded-For does not create a separate IP bucket', async () => {
   const limited = await startLocalServer({
     port: 4194,
