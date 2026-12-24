@@ -2176,10 +2176,45 @@ details.wallbox[open] .wall-sum-right::after {
 }
 
 #headerAccountBtn {
-  max-width: 92px;
+  max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.account-strip {
+  display: none;
+  align-items: center;
+  gap: 12px;
+  margin: 0 14px 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.account-strip-name {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+}
+
+@media (max-width: 759px) {
+  #headerAccountBtn {
+    display: none !important;
+  }
+  .account-strip:not([hidden]) {
+    display: flex;
+  }
 }
 
 .account-bar {
@@ -2683,9 +2718,6 @@ details.wallbox[open] .wall-sum-right::after {
 @media (max-width: 360px) {
   .modal {
     padding: 10px 8px;
-  }
-  #genderBtn {
-    display: none;
   }
   .pay-box {
     padding: 18px 12px 14px;

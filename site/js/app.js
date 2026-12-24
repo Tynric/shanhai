@@ -188,6 +188,11 @@
       headerBtn.textContent = ACCOUNT.loggedIn ? ACCOUNT.username : '账户';
       headerBtn.title = ACCOUNT.loggedIn ? ACCOUNT.username : '账户';
     }
+    const strip = $('accountStrip');
+    if (strip) {
+      strip.hidden = !ACCOUNT.loggedIn;
+      $('accountStripName').textContent = ACCOUNT.loggedIn ? ACCOUNT.username : '账户';
+    }
   }
 
   function setAccountMode(mode) {
@@ -735,6 +740,11 @@
       accountBtn.hidden = !ACCOUNT.loggedIn;
       accountBtn.textContent = ACCOUNT.loggedIn ? ACCOUNT.username : '账户';
       accountBtn.title = ACCOUNT.loggedIn ? ACCOUNT.username : '账户';
+    }
+    const strip = $('accountStrip');
+    if (strip) {
+      strip.hidden = !ACCOUNT.loggedIn;
+      $('accountStripName').textContent = ACCOUNT.loggedIn ? ACCOUNT.username : '账户';
     }
     const payBtn = $('headerPayBtn');
     if (COL.paid) {
@@ -1917,6 +1927,12 @@
       else renderPayModal(null);
     });
     $('headerAccountBtn').addEventListener('click', () => renderPayModal(null));
+    $('accountStripName').addEventListener('click', () => renderPayModal(null));
+    $('accountStripPass').addEventListener('click', () => {
+      renderPayModal(null);
+      setAccountMode('password');
+    });
+    $('accountStripOut').addEventListener('click', logoutAccount);
 
     const si = $('searchInput');
     si.addEventListener('input', () => { curSearch = si.value.trim(); renderHome(); });

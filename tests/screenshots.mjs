@@ -119,7 +119,7 @@ await evaluate(`
 `);
 await openHome();
 await shot('account-entry-390.png');
-await evaluate(`document.getElementById('headerAccountBtn').click()`);
+await evaluate(`document.getElementById('accountStripName').click()`);
 await new Promise(r => setTimeout(r, 350));
 await shot('modal-logged-in-390.png');
 await evaluate(`document.getElementById('changePassOpenBtn').click()`);
@@ -128,7 +128,8 @@ await shot('change-password-390.png');
 
 await setViewport(360, 640);
 await openHome();
-await evaluate(`document.getElementById('headerAccountBtn').click()`);
+await shot('account-entry-360.png');
+await evaluate(`document.getElementById('accountStripName').click()`);
 await new Promise(r => setTimeout(r, 350));
 await shot('modal-logged-in-360.png');
 

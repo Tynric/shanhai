@@ -48,7 +48,7 @@ async function waitForDebug() {
   throw new Error('chrome debug port not ready');
 }
 
-async function withPage(fn) {
+async function withPage(fn, width = 390, height = 844) {
   const created = await fetch(`http://127.0.0.1:${debugPort}/json/new?http://127.0.0.1:${port}/`, { method: 'PUT' });
   const target = await created.json();
   const ws = new WebSocket(target.webSocketDebuggerUrl);
@@ -71,8 +71,8 @@ async function withPage(fn) {
     ws.send(JSON.stringify({ id: next, method, params }));
   });
   await send('Emulation.setDeviceMetricsOverride', {
-    width: 390,
-    height: 844,
+    width,
+    height,
     deviceScaleFactor: 2,
     mobile: true
   });
@@ -141,6 +141,53 @@ test('legacy device unlock stays unlocked from localStorage', async () => {
     const text = await evaluate(send, `document.getElementById('headerPayBtn').textContent`);
     assert.match(text, /已解锁/);
   });
+});
+
+async function assertLoggedInHeaderFits(send, width) {
+  const username = `shot${Date.now()}${width}`;
+  await evaluate(send, `
+    fetch('/api/register', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: ${JSON.stringify(username)}, password: 'password1' })
+    })
+  `);
+  await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+  await new Promise(r => setTimeout(r, 1200));
+  const metrics = await evaluate(send, `(() => {
+    const pay = document.getElementById('headerPayBtn').getBoundingClientRect();
+    const gender = document.getElementById('genderBtn').getBoundingClientRect();
+    const strip = document.getElementById('accountStrip');
+    const name = document.getElementById('accountStripName').textContent;
+    return {
+      viewport: window.innerWidth,
+      payRight: pay.right,
+      payLeft: pay.left,
+      genderRight: gender.right,
+      stripHidden: strip.hidden,
+      name,
+      overflowX: document.documentElement.scrollWidth > window.innerWidth + 1
+    };
+  })()`);
+  assert.equal(metrics.stripHidden, false);
+  assert.equal(metrics.name, username);
+  assert.ok(metrics.payRight <= metrics.viewport + 0.5);
+  assert.ok(metrics.payLeft >= 0);
+  assert.ok(metrics.genderRight <= metrics.viewport + 0.5);
+  assert.equal(metrics.overflowX, false);
+}
+
+test('logged-in phone header keeps the pay button fully visible at 390px', async () => {
+  await withPage(async send => {
+    await assertLoggedInHeaderFits(send, 390);
+  }, 390, 844);
+});
+
+test('logged-in phone header keeps the pay button fully visible at 360px', async () => {
+  await withPage(async send => {
+    await assertLoggedInHeaderFits(send, 360);
+  }, 360, 640);
 });
 
 test('free trial entry is still present', async () => {
