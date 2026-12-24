@@ -10,7 +10,7 @@
  * 输出：
  *   1. private_codes/codes_<timestamp>.txt  -> 明文卡密（已加入 .gitignore，直接导入爱发电/面包多/发卡平台自动发货）
  *   2. private_codes/codes_<timestamp>.csv  -> 带一键解锁链接的 CSV（可直接发给买家点击秒解锁）
- *   3. site/data/code_hashes.json           -> 仅存不可逆 SHA-256 摘要（安全提交到公开 GitHub 仓库）
+ *   3. private/code_hashes.json             -> 仅存不可逆 SHA-256 摘要，不进入前端部署目录
  */
 
 import crypto from 'node:crypto';
@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const HASH_FILE = path.join(ROOT, 'site/data/code_hashes.json');
+const HASH_FILE = path.join(ROOT, 'private/code_hashes.json');
 const PRIVATE_DIR = path.join(ROOT, 'private_codes');
 const SALT = 'shanhai-atlas-v2-2026';
 const SITE_URL = 'https://test.tynriclab.cv/';

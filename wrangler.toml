@@ -1,0 +1,8 @@
+name = "shanhai-claim"
+main = "worker/src/index.mjs"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "shanhai-claim"
+database_id = "replace-after-creating-d1"

@@ -1,0 +1,13 @@
+{
+  "name": "shanhai-atlas",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node server/local.mjs",
+    "test": "node --test tests/unlock.test.mjs tests/layout.test.mjs",
+    "screenshots": "node tests/screenshots.mjs"
+  }
+}

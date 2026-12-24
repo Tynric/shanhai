@@ -1,5 +1,13 @@
 # Local plaintext unlock codes (NEVER commit to public repo!)
 private_codes/
+private/*.secret.json
 *.secret.json
 .DS_Store
 node_modules/
+.env
+.env.local
+.dev.vars
+.data/
+.wrangler/
+*.sqlite
+*.sqlite-journal

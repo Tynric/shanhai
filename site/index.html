@@ -10,7 +10,7 @@
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://test.tynriclab.cv/">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23B3402A'/%3E%3Crect x='5' y='5' width='54' height='54' rx='10' fill='none' stroke='%23FAF6EE' stroke-width='2.5' opacity='.65'/%3E%3Ctext x='32' y='43' text-anchor='middle' fill='%23FAF6EE' font-family='serif' font-size='32' font-weight='bold'%3E%E8%A7%82%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=20261224d">
+  <link rel="stylesheet" href="css/style.css?v=20261224f">
 </head>
 <body>
   <!-- 顶部正规 App 导航栏 -->
@@ -33,6 +33,7 @@
 
       <div class="header-actions">
         <button type="button" class="pill-btn" id="genderBtn" aria-label="设置题目措辞">措辞：未设置</button>
+        <button type="button" class="pill-btn" id="headerAccountBtn" hidden>账户</button>
         <button type="button" class="pill-btn accent" id="headerPayBtn">解锁全部</button>
       </div>
     </div>
@@ -42,6 +43,11 @@
       <button type="button" class="app-tab" data-tab="atlas">我的图鉴 <span class="tab-badge" id="tabAtlasCntMob">0</span></button>
       <button type="button" class="app-tab" data-tab="compare">双人对比</button>
     </nav>
+    <div class="account-strip" id="accountStrip" hidden>
+      <button type="button" class="account-strip-name" id="accountStripName">账户</button>
+      <button type="button" class="text-btn" id="accountStripPass">改密</button>
+      <button type="button" class="text-btn" id="accountStripOut">退出</button>
+    </div>
   </header>
 
   <main class="wrap">
@@ -189,7 +195,7 @@
       <div id="resultActions"></div>
 
       <footer class="foot">
-        <p>解锁与测试记录保存在当前设备浏览器本地；更换设备或清理缓存后，重新输入解锁码即可恢复全部权限。</p>
+        <p>解锁跟随账户，换设备登录即可恢复。</p>
       </footer>
     </section>
   </main>
@@ -204,32 +210,58 @@
     <div class="modal-box pay-box">
       <button type="button" class="modal-x" id="payCloseX" aria-label="关闭解锁窗口">×</button>
       <h3 class="pay-title" id="paytitle">解锁全部测试</h3>
-      <p class="pay-desc" id="payDesc">¥0.99 一次解锁，全部测试都能测，永久有效。</p>
-      <div class="redeem-box">
-        <label class="redeem-label" for="unlockcode"><strong>填写兑换码</strong></label>
-        <div class="redeem-row">
-          <input class="codeinput" id="unlockcode" type="text" placeholder="如 SH26-XXXX-XXXX" autocomplete="off" spellcheck="false">
-          <button type="button" class="btn primary redeem-btn" id="submitCodeBtn">验证解锁</button>
+      <p class="pay-desc" id="payDesc">¥0.99 · 永久有效</p>
+      <div class="account-box" id="accountBox">
+        <div class="account-tabs" id="accountTabs">
+          <button type="button" class="account-tab on" id="tabLogin">登录</button>
+          <button type="button" class="account-tab" id="tabRegister">注册</button>
         </div>
-        <p id="paystatus" class="status-msg" role="status"></p>
+        <p class="account-status" id="accountStatus">请先登录或注册</p>
+        <div class="account-fields" id="accountFields">
+          <input class="account-input" id="accountUser" type="text" placeholder="用户名" autocomplete="username" spellcheck="false">
+          <div class="pass-wrap">
+            <input class="account-input" id="accountPass" type="password" placeholder="密码" autocomplete="current-password">
+            <button type="button" class="pass-toggle" data-target="accountPass">显示</button>
+          </div>
+        </div>
+        <div class="account-actions">
+          <button type="button" class="btn primary sm" id="loginBtn">登录</button>
+          <button type="button" class="btn primary sm" id="registerBtn" hidden>注册</button>
+        </div>
       </div>
-      <p style="text-align:center;font-size:13px;opacity:.7;margin:14px 0 8px">没有兑换码？选择支付方式 ¥0.99</p>
-      <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
-        <button type="button" class="btn ghost" onclick="document.getElementById('wxqr').style.display='block'">微信支付</button>
-        <button type="button" class="btn ghost" onclick="document.getElementById('aliqr').style.display='block'">支付宝支付</button>
-        <button type="button" class="btn ghost">小红书购买</button>
+      <div class="logged-panel" id="loggedPanel" hidden>
+        <div class="account-bar">
+          <span id="accountName">账户</span>
+          <button type="button" class="text-btn" id="changePassOpenBtn">改密</button>
+          <button type="button" class="text-btn" id="logoutBtn">退出</button>
+        </div>
+        <div class="redeem-box" id="redeemBox">
+          <label class="redeem-label" for="unlockcode"><strong>兑换码</strong></label>
+          <div class="redeem-row">
+            <input class="codeinput" id="unlockcode" type="text" placeholder="SH26-XXXX-XXXX" autocomplete="off" spellcheck="false">
+            <button type="button" class="btn primary redeem-btn" id="submitCodeBtn">解锁</button>
+          </div>
+        </div>
+        <div class="pay-mini-row" id="payActions">
+          <button type="button" class="btn ghost sm" id="payAliBtn">支付宝</button>
+          <button type="button" class="btn ghost sm" id="payWxBtn">微信</button>
+          <button type="button" class="btn ghost sm" id="payXhsBtn">小红书</button>
+        </div>
+        <p id="payChannelNotice" class="pay-notice" role="status" hidden></p>
       </div>
-      <div id="wxqr" style="display:none;text-align:center;margin-top:12px">
-        <img src="assets/img/wechat-pay-099.jpg" alt="微信收款码" style="width:180px;max-width:70%;border-radius:12px">
-        <p style="font-size:12px;opacity:.75">长按识别付款，截图发客服领取兑换码</p>
+      <div class="password-panel" id="passwordPanel" hidden>
+        <div class="pass-wrap">
+          <input class="account-input" id="currentPass" type="password" placeholder="当前密码" autocomplete="current-password">
+          <button type="button" class="pass-toggle" data-target="currentPass">显示</button>
+        </div>
+        <div class="pass-wrap">
+          <input class="account-input" id="newPass" type="password" placeholder="新密码" autocomplete="new-password">
+          <button type="button" class="pass-toggle" data-target="newPass">显示</button>
+        </div>
+        <button type="button" class="btn primary sm" id="changePassBtn">保存</button>
+        <button type="button" class="btn ghost sm" id="changePassBackBtn">返回</button>
       </div>
-      <div id="aliqr" style="display:none;text-align:center;margin-top:12px">
-        <img src="assets/img/alipay-pay-099.jpg" alt="支付宝收款码" style="width:180px;max-width:70%;border-radius:12px">
-        <p style="font-size:12px;opacity:.75">长按识别付款，截图发客服领取兑换码</p>
-      </div>
-      <div id="payChannels" class="pay-channels" hidden></div>
-      <p id="payChannelNotice" class="pay-notice" role="status" hidden></p>
-      <button type="button" class="btn ghost full" id="payLaterBtn">先不解锁，返回继续逛</button>
+      <p id="paystatus" class="status-msg" role="status"></p>
     </div>
   </div>
 
@@ -241,8 +273,8 @@
   <!-- 轻量 Toast 提示 -->
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/config.js?v=20261224d"></script>
-  <script src="js/qr.js?v=20261224d"></script>
-  <script src="js/app.js?v=20261224d"></script>
+  <script src="js/config.js?v=20261224f"></script>
+  <script src="js/qr.js?v=20261224f"></script>
+  <script src="js/app.js?v=20261224f"></script>
 </body>
 </html>
