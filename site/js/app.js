@@ -28,6 +28,9 @@
   let ATLAS = null;
   let CODE_HASHES = null;
   const TEST_CACHE = new Map();
+  const INFLIGHT_TESTS = new Map();
+  const PRELOADED_IMGS = new Set();
+  let bundlePromise = null;
 
   let activeTab = 'explore'; // 'explore' | 'atlas' | 'compare'
   let curCat = '全部';
@@ -133,24 +136,81 @@
     return x;
   }
 
-  // ================= 数据加载 =================
-  async function fetchJSON(url) {
-    const res = await fetch(url);
+  // ================= 数据加载（后台预加载全库 + 悬停预取 + 图片提前解码） =================
+  async function fetchJSON(url, opts) {
+    const res = await fetch(url, opts);
     if (!res.ok) throw new Error(`加载失败 (${res.status}): ${url}`);
     return res.json();
   }
 
+  function preloadBundleQuietly() {
+    if (bundlePromise) return bundlePromise;
+    bundlePromise = fetchJSON('data/tests_bundle.json?v=20261224d')
+      .then(all => {
+        Object.entries(all).forEach(([id, data]) => {
+          if (!TEST_CACHE.has(id)) TEST_CACHE.set(id, data);
+        });
+        return all;
+      })
+      .catch(() => null);
+    return bundlePromise;
+  }
+
+  function prefetchTest(id) {
+    if (!id || TEST_CACHE.has(id) || INFLIGHT_TESTS.has(id)) return;
+    const p = fetchJSON(`data/tests/${encodeURIComponent(id)}.json?v=20261224d`)
+      .then(data => {
+        TEST_CACHE.set(id, data);
+        INFLIGHT_TESTS.delete(id);
+        return data;
+      })
+      .catch(() => {
+        INFLIGHT_TESTS.delete(id);
+        return null;
+      });
+    INFLIGHT_TESTS.set(id, p);
+  }
+
   async function loadTest(id) {
     if (TEST_CACHE.has(id)) return TEST_CACHE.get(id);
-    const data = await fetchJSON(`data/tests/${encodeURIComponent(id)}.json?v=20261224c`);
-    TEST_CACHE.set(id, data);
-    return data;
+    if (INFLIGHT_TESTS.has(id)) {
+      const hit = await INFLIGHT_TESTS.get(id);
+      if (hit) return hit;
+    }
+    const p = fetchJSON(`data/tests/${encodeURIComponent(id)}.json?v=20261224d`, { priority: 'high' })
+      .then(data => {
+        TEST_CACHE.set(id, data);
+        INFLIGHT_TESTS.delete(id);
+        return data;
+      })
+      .catch(err => {
+        INFLIGHT_TESTS.delete(id);
+        throw err;
+      });
+    INFLIGHT_TESTS.set(id, p);
+    return p;
+  }
+
+  function preloadImage(relPath) {
+    if (!relPath || PRELOADED_IMGS.has(relPath)) return;
+    PRELOADED_IMGS.add(relPath);
+    const im = new Image();
+    im.decoding = 'async';
+    im.src = encodeImgPath(relPath);
+  }
+
+  function preloadUpcomingVisuals(deck, fromIdx, ahead = 3) {
+    for (let i = fromIdx; i < Math.min(deck.length, fromIdx + ahead); i++) {
+      const opts = deck[i] && deck[i][1];
+      if (!Array.isArray(opts)) continue;
+      opts.forEach(o => { if (o[2]) preloadImage(o[2]); });
+    }
   }
 
   async function loadCodeHashes() {
     if (CODE_HASHES) return CODE_HASHES;
     try {
-      const db = await fetchJSON('data/code_hashes.json?v=20261224c');
+      const db = await fetchJSON('data/code_hashes.json?v=20261224d');
       CODE_HASHES = new Set(db.hashes || []);
     } catch {
       CODE_HASHES = new Set();
@@ -815,6 +875,9 @@
         else if (el.dataset.locked === '1') openPreview(el.dataset.open);
         else startTest(el.dataset.open);
       };
+      const warm = () => prefetchTest(el.dataset.open);
+      el.addEventListener('pointerenter', warm, { once: true });
+      el.addEventListener('touchstart', warm, { passive: true, once: true });
       el.addEventListener('click', act);
       el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(); } });
     });
@@ -1099,13 +1162,14 @@
     const opts = item[1];
 
     if (isVisual) {
+      preloadUpcomingVisuals(deck, idx, 4);
       $('qbox').innerHTML = `
         <div class="q-card">
           <p class="q">${esc(qText)}</p>
           <div class="imggrid">
             ${opts.map(([cap, , imgRel], i) => `
               <button type="button" class="imgopt ${ans[idx] === i ? 'sel' : ''}" data-opt="${i}">
-                <span class="ph2"><img src="${encodeImgPath(imgRel)}" alt="${esc(cap || `选项${'ABCD'[i]}`)}" decoding="async"></span>
+                <span class="ph2"><img src="${encodeImgPath(imgRel)}" alt="${esc(cap || `选项${'ABCD'[i]}`)}" loading="eager" fetchpriority="high" decoding="async"></span>
                 <span class="cap">${'ABCD'[i]}${cap ? `. ${esc(cap)}` : ''}</span>
               </button>
             `).join('')}
@@ -1148,7 +1212,7 @@
       quizState.idx++;
       if (quizState.idx < quizState.deck.length) renderQuestion();
       else finishQuiz();
-    }, 260);
+    }, 150);
   }
 
   function quizPrev() {
@@ -1887,8 +1951,8 @@
 
     try {
       const [catData, atlasData] = await Promise.all([
-        fetchJSON('data/catalog.json?v=20261224c'),
-        fetchJSON('data/atlas.json?v=20261224c')
+        fetchJSON('data/catalog.json?v=20261224d'),
+        fetchJSON('data/atlas.json?v=20261224d')
       ]);
       CATALOG = catData;
       ATLAS = atlasData;
@@ -1896,6 +1960,15 @@
       $('testGrid').innerHTML = `<div class="gridempty">数据加载失败，请刷新页面重试（${esc(e.message)}）</div>`;
       return;
     }
+
+    // 首屏渲染后静默预热全部 34 套题库包（约 225KB gzip），点击任意测试 0ms 秒开
+    const warmAll = () => {
+      preloadBundleQuietly();
+      // 顺便预热首页主打「东方画境图测」首批窗景图
+      ['mist_bamboo', 'peach_spring', 'snow_plum', 'lantern_market'].forEach(k => preloadImage(`oriental-opt/win_${k}.webp`));
+    };
+    if (window.requestIdleCallback) requestIdleCallback(warmAll, { timeout: 1200 });
+    else setTimeout(warmAll, 500);
 
     if (COL.freeId && !CATALOG.tests.some(t => t.id === COL.freeId)) {
       COL.freeId = null;
