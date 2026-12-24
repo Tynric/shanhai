@@ -16,8 +16,8 @@ window.SHANHAI_CONFIG = {
   price: '0.99',
   originalPrice: '9.90',
   currency: '¥',
-  productTitle: '全站 33 套测试 · 永久买断',
-  productSubtitle: '一次解锁全部 33 套原创心理测试 + 280 幅工笔图鉴 + 无限重测与双人对比',
+  productTitle: '全站 34 套测试 · 永久买断',
+  productSubtitle: '一次解锁全部 34 套原创心理测试 + 288 幅工笔图鉴 + 无限重测与双人对比',
 
   // 解锁码校验盐值（与 tools/generate_codes.mjs 保持一致，勿随意更改以免已发卡密失效）
   codeSalt: 'shanhai-atlas-v2-2026',

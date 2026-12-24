@@ -1,9 +1,10 @@
 /**
- * 观己图鉴（GUANJI ATLAS）· 核心前端引擎 v2.0
- * - 外部 JSON 按需懒加载（告别 30MB 单文件卡顿）
- * - 完整 URL Hash 路由（支持浏览器前进/后退）
- * - 正规内购渠道引导（支持小红书店铺 + 微信支付渠道并行）+ SHA-256 签名解锁码白名单 + 一键链接兑换 (?code=...)
- * - 博物馆级高清分享海报与双人契合对比卡（内置真二维码）
+ * 观己图鉴（GUANJI ATLAS）· 核心前端引擎 v3.0
+ * - 正规 App 三栏 Tab 架构（探索测试 / 我的图鉴 / 双人对比）
+ * - 测试预览抽屉（未解锁先预览 8 种工笔图鉴剪影与题数，再自然转化）
+ * - 答题卡氛围插画头图 + 2 套纯视觉图选引擎（东方画境图测 & 审美测试）
+ * - SVG + Canvas 六维东方雷达图 + 真二维码海报 + 一键复制小红书晒图配文
+ * - 多渠道内购（小红书店铺 + 微信/支付宝直付并行）+ SHA-256 哈希白名单防破解验码
  */
 (function () {
   'use strict';
@@ -23,18 +24,18 @@
   };
 
   // ================= 全局状态 =================
-  let CATALOG = null; // { cats, tests, related, series }
-  let ATLAS = null;   // { [testId]: [{ k, n, img, py?, series?, tierName?, rare? }] }
-  let CODE_HASHES = null; // Set<string>
+  let CATALOG = null;
+  let ATLAS = null;
+  let CODE_HASHES = null;
   const TEST_CACHE = new Map();
 
+  let activeTab = 'explore'; // 'explore' | 'atlas' | 'compare'
   let curCat = '全部';
   let curSearch = '';
   let unlockedBeasts = new Set();
   let COL = { favs: [], records: [], unlocked: {}, freeId: null, paid: false, gender: null, unlockMeta: null };
 
-  // 答题态
-  let quizState = null; // { testId, data, deck, idx, ans, pickLock }
+  let quizState = null;
   let lastResult = null;
   let payTarget = null;
   let pendingSave = null;
@@ -95,7 +96,7 @@
     document.body.classList.toggle('modal-open', anyOpen);
   }
 
-  // ================= 本地存储（兼容旧版数据结构） =================
+  // ================= 本地存储（100% 兼容旧版） =================
   function loadStorage() {
     try {
       const savedCol = JSON.parse(localStorage.getItem('shanhai-collection-v1') || '{}');
@@ -108,15 +109,11 @@
   }
 
   function saveCol() {
-    try {
-      localStorage.setItem('shanhai-collection-v1', JSON.stringify(COL));
-    } catch {}
+    try { localStorage.setItem('shanhai-collection-v1', JSON.stringify(COL)); } catch {}
   }
 
   function saveUnlockedBeasts() {
-    try {
-      localStorage.setItem('shanhai-unlocked', JSON.stringify([...unlockedBeasts]));
-    } catch {}
+    try { localStorage.setItem('shanhai-unlocked', JSON.stringify([...unlockedBeasts])); } catch {}
   }
 
   // ================= 性别措辞适配 =================
@@ -129,9 +126,7 @@
     let x = String(t);
     pairs.forEach(([a, b]) => { x = x.split(a).join(b); });
     if (M) {
-      x = swap
-        ? x.split('她').join('\uE000').split('他').join('她').split('\uE000').join('他')
-        : x.split('她').join('他');
+      x = swap ? x.split('她').join('\uE000').split('他').join('她').split('\uE000').join('他') : x.split('她').join('他');
     } else {
       x = x.split('她').join('对方').split('他').join('对方');
     }
@@ -147,7 +142,7 @@
 
   async function loadTest(id) {
     if (TEST_CACHE.has(id)) return TEST_CACHE.get(id);
-    const data = await fetchJSON(`data/tests/${encodeURIComponent(id)}.json?v=20261224`);
+    const data = await fetchJSON(`data/tests/${encodeURIComponent(id)}.json?v=20261224c`);
     TEST_CACHE.set(id, data);
     return data;
   }
@@ -155,7 +150,7 @@
   async function loadCodeHashes() {
     if (CODE_HASHES) return CODE_HASHES;
     try {
-      const db = await fetchJSON('data/code_hashes.json?v=20261224');
+      const db = await fetchJSON('data/code_hashes.json?v=20261224c');
       CODE_HASHES = new Set(db.hashes || []);
     } catch {
       CODE_HASHES = new Set();
@@ -163,18 +158,10 @@
     return CODE_HASHES;
   }
 
-  // ================= 付费墙 & 签名解锁码校验 =================
-  function isPaid() {
-    return !!COL.paid;
-  }
-
-  function testMeta(id) {
-    return CATALOG ? CATALOG.tests.find(t => t.id === id) : null;
-  }
-
-  function isLocked(id) {
-    return !COL.paid && !!COL.freeId && COL.freeId !== id;
-  }
+  // ================= 付费墙 & 签名解锁码 =================
+  function isPaid() { return !!COL.paid; }
+  function testMeta(id) { return CATALOG ? CATALOG.tests.find(t => t.id === id) : null; }
+  function isLocked(id) { return !COL.paid && !!COL.freeId && COL.freeId !== id; }
 
   function consumeFree(id) {
     if (!COL.paid && !COL.freeId) {
@@ -204,20 +191,14 @@
 
   async function verifyUnlockCode(rawInput) {
     const trimmed = String(rawInput || '').trim().toUpperCase();
-    if (!trimmed) {
-      return { ok: false, reason: '请先输入您的解锁码。' };
-    }
+    if (!trimmed) return { ok: false, reason: '请先输入您的解锁码。' };
     const norm = normalizeCode(trimmed);
-    if (norm.length < 6) {
-      return { ok: false, reason: '解锁码长度不正确，请检查是否完整（示例：SH26-XXXX-XXXX）。' };
-    }
+    if (norm.length < 6) return { ok: false, reason: '解锁码长度不正确，请检查是否完整（示例：SH26-XXXX-XXXX）。' };
 
-    // 1. 兼容旧版单码哈希
     if (CFG.legacyCodeHash && (legacyHash(trimmed) === CFG.legacyCodeHash || legacyHash(norm) === CFG.legacyCodeHash)) {
       return { ok: true, mode: 'legacy' };
     }
 
-    // 2. 如已配置服务端在线核销接口，优先走服务端
     if (CFG.verifyEndpoint) {
       try {
         const res = await fetch(CFG.verifyEndpoint, {
@@ -228,28 +209,25 @@
         const data = await res.json();
         if (data && data.valid) return { ok: true, mode: 'remote' };
         return { ok: false, reason: (data && data.message) || '未查询到该解锁码，请核对后重试。' };
-      } catch {
-        // 网络失败时降级到本地白名单校验
-      }
+      } catch {}
     }
 
-    // 3. 本地 SHA-256 哈希白名单校验（无法从公开仓库反推明文）
     const hashes = await loadCodeHashes();
     const h = await sha256Hex16(`${CFG.codeSalt}:${norm}`);
-    if (h && hashes.has(h)) {
-      return { ok: true, mode: 'hash' };
-    }
-
-    return { ok: false, reason: '解锁码无效或输入有误，请核对字母与数字（注意区分 2/Z、8/B 等）后重试。' };
+    if (h && hashes.has(h)) return { ok: true, mode: 'hash' };
+    return { ok: false, reason: '解锁码无效或输入有误，请核对字母与数字后重试。' };
   }
 
   function renderPayModal(targetId) {
     payTarget = targetId || null;
     const t = targetId ? testMeta(targetId) : null;
-    $('paytitle').textContent = t ? `解锁「${t.title}」及全部测试` : `解锁全部 ${CATALOG.tests.length} 套测试`;
+    const totalTests = CATALOG ? CATALOG.tests.length : 34;
+    const totalAtlas = totalProgress().total;
+
+    $('paytitle').textContent = t ? `解锁「${t.title}」及全部测试` : `解锁全部 ${totalTests} 套测试`;
     $('payDesc').textContent = COL.freeId
-      ? `你已使用过免费试测，已测项目可永久免费重测。买断解锁后立即可畅测全部 ${CATALOG.tests.length} 套测试并点亮 280 幅完整图鉴。`
-      : `任意挑选 1 套即可免费完整体验；若想一次畅玩全部 ${CATALOG.tests.length} 套测试并点亮全部 280 幅高清图鉴，可随时买断解锁。`;
+      ? `你已体验完免费试测，该测试可永久免费重测。买断解锁后立即可畅测全部 ${totalTests} 套测试并点亮 ${totalAtlas} 幅完整工笔图鉴。`
+      : `任意挑选 1 套即可免费完整体验；若想一次畅玩全部 ${totalTests} 套测试并点亮 ${totalAtlas} 幅高清工笔图鉴，可随时买断解锁。`;
 
     $('payPriceNum').textContent = CFG.price || '0.99';
     $('payOrigPrice').textContent = CFG.originalPrice ? `${CFG.currency || '¥'}${CFG.originalPrice}` : '';
@@ -278,10 +256,10 @@
         const notice = $('payChannelNotice');
         if (ch.url && /^https?:\/\//i.test(ch.url)) {
           window.open(ch.url, '_blank', 'noopener,noreferrer');
-          notice.textContent = `已为您打开「${ch.name}」购买页。付款 ¥${CFG.price} 获取解锁码后，直接粘贴到下方输入框点击「验证解锁」即可永久开通。`;
+          notice.textContent = `已为您打开「${ch.name}」。付款 ¥${CFG.price} 自动拿到解锁码后，粘贴到下方输入框点击「验证解锁」即可永久开通。`;
           notice.hidden = false;
         } else {
-          notice.textContent = `「${ch.name}」收款链接尚未绑定：请站长在 site/js/config.js 中填入爱发电/面包多/发卡商品链接并导入卡密即可自动收款发货；已有解锁码可直接在此下方验证解锁。`;
+          notice.textContent = `「${ch.name}」商品链接尚未绑定：请站长在 site/js/config.js 填入真实商品链接并导入卡密即可开卖；已有解锁码可直接在此下方验证解锁。`;
           notice.hidden = false;
         }
       });
@@ -289,7 +267,6 @@
 
     $('paymodal').hidden = false;
     syncModalBodyClass();
-    // 预加载哈希库
     loadCodeHashes();
   }
 
@@ -321,7 +298,7 @@
       saveCol();
       closePay();
       renderHome();
-      showToast('🎉 已成功解锁全部 33 套测试与 280 幅图鉴！', 3400);
+      showToast(`🎉 已成功解锁全部 ${CATALOG.tests.length} 套测试与全部工笔图鉴！`, 3400);
       if (payTarget) {
         const goId = payTarget;
         payTarget = null;
@@ -334,7 +311,60 @@
     }
   }
 
-  // ================= 数学 / 百分比 =================
+  // ================= 测试预览抽屉（未解锁先种草再转化） =================
+  function openPreview(testId) {
+    const t = testMeta(testId);
+    if (!t) return;
+    const items = resultItems(testId).slice(0, 8);
+    const totalRes = resultItems(testId).length;
+    const locked = isLocked(testId);
+    const favOn = isFav(testId);
+    const qInfo = t.visual ? `${t.id === 'oriental_realm' ? '16 题纯图选' : '24 题纯图选'} · 约 2 分钟` : (t.id === 'shanhai' ? '25 题精选 · 约 3 分钟' : '20 题情景 · 约 2 分钟');
+
+    $('mbox').innerHTML = `
+      <button type="button" class="modal-x" id="modalCloseX" aria-label="关闭预览">×</button>
+      <div class="eyebrow">${esc(t.cat)}类 · 测试预览</div>
+      <h3 class="pay-title">${esc(t.title)}</h3>
+      <p class="pay-desc">${esc(t.desc)}</p>
+      <div class="preview-cover">
+        <img src="${encodeImgPath(t.cover)}" alt="${esc(t.title)}主题封面">
+      </div>
+      <div class="preview-meta-row">
+        <span>${qInfo}</span>
+        <span>${totalRes} 幅专属工笔图鉴</span>
+        <span>${t.visual ? '纯视觉选图' : '九维深度心理志'}</span>
+        ${t.private ? '<span>支持不留痕私密查看</span>' : ''}
+      </div>
+      <div class="preview-roster-title">可解锁的专属工笔图鉴预览（共 ${totalRes} 幅）</div>
+      <div class="preview-roster">
+        ${items.map(r => `
+          <div class="preview-chip">
+            <div class="preview-chip-img"><img src="${encodeImgPath(r.img)}" alt="" loading="lazy"></div>
+            <span>${esc(r.n)}</span>
+          </div>
+        `).join('')}
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" id="prevFavBtn">${favOn ? '★ 已收藏' : '☆ 先收藏'}</button>
+        <button type="button" class="btn primary" id="prevStartBtn">${locked ? `¥${esc(CFG.price)} 解锁全站畅测` : '立即开始测试 →'}</button>
+      </div>
+    `;
+
+    $('modalCloseX').addEventListener('click', closeModal);
+    $('prevFavBtn').addEventListener('click', e => {
+      toggleFav(testId, e);
+      $('prevFavBtn').textContent = isFav(testId) ? '★ 已收藏' : '☆ 先收藏';
+    });
+    $('prevStartBtn').addEventListener('click', () => {
+      closeModal();
+      if (locked) renderPayModal(testId);
+      else startTest(testId);
+    });
+    $('modal').hidden = false;
+    syncModalBodyClass();
+  }
+
+  // ================= 数学 / 百分比 / 雷达图 =================
   function pct100(vals) {
     const tot = vals.reduce((a, v) => a + v, 0);
     if (!tot) return vals.map(() => 0);
@@ -343,9 +373,7 @@
     let left = 100 - base.reduce((a, v) => a + v, 0);
     raw.map((r, i) => [r - base[i], i])
       .sort((a, b) => b[0] - a[0])
-      .forEach(([, i]) => {
-        if (left > 0) { base[i]++; left--; }
-      });
+      .forEach(([, i]) => { if (left > 0) { base[i]++; left--; } });
     return base;
   }
 
@@ -370,10 +398,121 @@
       .filter(Boolean);
   }
 
-  // ================= 收藏与记录 =================
-  function isFav(id) {
-    return COL.favs.includes(id);
+  function buildRadarData(sorted, nameFn) {
+    const ps = pct100(sorted.map(([, v]) => v));
+    const slice = sorted.slice(0, 6).map(([k], i) => ({
+      label: nameFn(k, i).replace(/ · [主副]$/, ''),
+      pct: ps[i]
+    }));
+    while (slice.length < 6) slice.push({ label: '', pct: 0 });
+    const maxV = Math.max(25, ...slice.map(s => s.pct));
+    return { items: slice, maxV };
   }
+
+  function renderRadarSVG(sorted, nameFn) {
+    const { items, maxV } = buildRadarData(sorted, nameFn);
+    const cx = 140;
+    const cy = 140;
+    const R = 86;
+    const n = items.length;
+    const pt = (i, ratio) => {
+      const ang = -Math.PI / 2 + (i * Math.PI * 2) / n;
+      return [cx + Math.cos(ang) * R * ratio, cy + Math.sin(ang) * R * ratio];
+    };
+
+    const rings = [0.33, 0.66, 1].map(r => {
+      const pts = Array.from({ length: n }, (_, i) => pt(i, r).map(v => v.toFixed(1)).join(',')).join(' ');
+      return `<polygon points="${pts}" fill="none" stroke="#DFD2BC" stroke-width="${r === 1 ? 1.4 : 1}" />`;
+    }).join('');
+
+    const axes = Array.from({ length: n }, (_, i) => {
+      const [x, y] = pt(i, 1);
+      return `<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#E6DAC6" stroke-width="1" />`;
+    }).join('');
+
+    const dataPts = items.map((it, i) => {
+      const ratio = Math.max(0.14, Math.min(1, it.pct / maxV));
+      return pt(i, ratio);
+    });
+    const poly = dataPts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+    const dots = dataPts.map(([x, y], i) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${i === 0 ? 4.5 : 3.2}" fill="#B3402A" stroke="#FFFDF9" stroke-width="1.5" />`).join('');
+
+    const labels = items.map((it, i) => {
+      if (!it.label) return '';
+      const [lx, ly] = pt(i, 1.24);
+      const anchor = Math.abs(lx - cx) < 12 ? 'middle' : (lx > cx ? 'start' : 'end');
+      const shortLbl = it.label.length > 4 ? it.label.slice(0, 4) : it.label;
+      return `<text x="${lx.toFixed(1)}" y="${(ly + 4).toFixed(1)}" text-anchor="${anchor}" font-size="11.5" font-weight="${i === 0 ? '700' : '600'}" fill="${i === 0 ? '#B3402A' : '#5C5244'}">${esc(shortLbl)}</text>`;
+    }).join('');
+
+    return `<div class="radar-wrap"><svg viewBox="0 0 280 280" role="img" aria-label="六维性格雷达图">${rings}${axes}<polygon points="${poly}" fill="rgba(179,64,42,0.18)" stroke="#B3402A" stroke-width="2" stroke-linejoin="round" />${dots}${labels}</svg></div>`;
+  }
+
+  function drawCanvasRadar(ctx, cx, cy, R, sorted, nameFn) {
+    const { items, maxV } = buildRadarData(sorted, nameFn);
+    const n = items.length;
+    const pt = (i, ratio) => {
+      const ang = -Math.PI / 2 + (i * Math.PI * 2) / n;
+      return [cx + Math.cos(ang) * R * ratio, cy + Math.sin(ang) * R * ratio];
+    };
+
+    ctx.save();
+    [0.33, 0.66, 1].forEach(r => {
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const [x, y] = pt(i, r);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.strokeStyle = r === 1 ? '#CEBFA4' : '#E3D8C3';
+      ctx.lineWidth = r === 1 ? 2 : 1.5;
+      ctx.stroke();
+    });
+
+    for (let i = 0; i < n; i++) {
+      const [x, y] = pt(i, 1);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(x, y);
+      ctx.strokeStyle = '#E5DAC6';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+
+    ctx.beginPath();
+    items.forEach((it, i) => {
+      const ratio = Math.max(0.16, Math.min(1, it.pct / maxV));
+      const [x, y] = pt(i, ratio);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(179, 64, 42, 0.18)';
+    ctx.fill();
+    ctx.strokeStyle = '#B3402A';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    items.forEach((it, i) => {
+      if (!it.label) return;
+      const ratio = Math.max(0.16, Math.min(1, it.pct / maxV));
+      const [dx, dy] = pt(i, ratio);
+      ctx.beginPath();
+      ctx.arc(dx, dy, i === 0 ? 6 : 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#B3402A';
+      ctx.fill();
+
+      const [lx, ly] = pt(i, 1.24);
+      ctx.fillStyle = i === 0 ? '#B3402A' : '#5C5244';
+      ctx.font = `${i === 0 ? 'bold ' : ''}21px "PingFang SC", sans-serif`;
+      ctx.textAlign = Math.abs(lx - cx) < 16 ? 'center' : (lx > cx ? 'left' : 'right');
+      const shortLbl = it.label.length > 4 ? it.label.slice(0, 4) : it.label;
+      ctx.fillText(shortLbl, lx, ly + 7);
+    });
+    ctx.restore();
+  }
+
+  // ================= 收藏与记录 =================
+  function isFav(id) { return COL.favs.includes(id); }
 
   function toggleFav(id, ev) {
     if (ev) ev.stopPropagation();
@@ -381,9 +520,7 @@
     COL.favs = adding ? [...COL.favs, id] : COL.favs.filter(x => x !== id);
     saveCol();
     renderHome();
-    if (lastResult && lastResult.testId === id) {
-      renderResultActions(id, lastResult.resultKey, lastResult.noFav);
-    }
+    if (lastResult && lastResult.testId === id) renderResultActions(id, lastResult.resultKey, lastResult.noFav);
     showToast(adding ? '已加入收藏夹' : '已取消收藏', 1600);
   }
 
@@ -401,7 +538,7 @@
     saveCol();
   }
 
-  // ================= 视图切换 & Hash 路由 =================
+  // ================= 视图切换 & 3-Tab App 导航 =================
   function showView(name) {
     $('home').hidden = name !== 'home';
     $('quiz').hidden = name !== 'quiz';
@@ -409,10 +546,26 @@
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
-  function setHash(h) {
-    if (location.hash !== h) {
-      history.pushState(null, '', h);
+  function switchTab(tab, skipHash) {
+    activeTab = ['explore', 'atlas', 'compare'].includes(tab) ? tab : 'explore';
+    ['explore', 'atlas', 'compare'].forEach(t => {
+      const panel = $(`tab-${t}`);
+      if (panel) panel.hidden = t !== activeTab;
+    });
+    document.querySelectorAll('.app-tab').forEach(btn => {
+      btn.classList.toggle('on', btn.dataset.tab === activeTab);
+    });
+    if ($('home').hidden) {
+      clearAllTimers();
+      quizState = null;
+      showView('home');
     }
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    if (!skipHash) setHash(activeTab === 'explore' ? '#/' : `#/${activeTab}`);
+  }
+
+  function setHash(h) {
+    if (location.hash !== h) history.pushState(null, '', h);
   }
 
   function goHome(skipHash) {
@@ -424,19 +577,12 @@
     $('savebox').hidden = true;
     showView('home');
     renderHome();
-    if (!skipHash) setHash('#/');
+    if (!skipHash) setHash(activeTab === 'explore' ? '#/' : `#/${activeTab}`);
   }
 
   // ================= 弹窗管理 =================
-  function closeModal() {
-    $('modal').hidden = true;
-    syncModalBodyClass();
-  }
-
-  function closePriv() {
-    $('privmodal').hidden = true;
-    syncModalBodyClass();
-  }
+  function closeModal() { $('modal').hidden = true; syncModalBodyClass(); }
+  function closePriv() { $('privmodal').hidden = true; syncModalBodyClass(); }
 
   function askGender(cb, required = false) {
     genderCb = cb || null;
@@ -460,11 +606,7 @@
         saveCol();
         closePriv();
         renderHeader();
-        if (genderCb) {
-          const fn = genderCb;
-          genderCb = null;
-          fn();
-        }
+        if (genderCb) { const fn = genderCb; genderCb = null; fn(); }
       });
     });
     $('privmodal').hidden = false;
@@ -485,8 +627,7 @@
     $('privNo').addEventListener('click', () => {
       closePriv();
       if (!pendingSave) return;
-      const p = pendingSave;
-      pendingSave = null;
+      const p = pendingSave; pendingSave = null;
       if (lastResult) lastResult.noFav = true;
       renderResultActions(p.testId, p.win, true);
       showToast('已按不留痕模式展示本次结果');
@@ -494,8 +635,7 @@
     $('privYes').addEventListener('click', () => {
       closePriv();
       if (!pendingSave) return;
-      const p = pendingSave;
-      pendingSave = null;
+      const p = pendingSave; pendingSave = null;
       recordResult(p.testId, p.win, p.name);
       if (lastResult) lastResult.noFav = false;
       renderResultActions(p.testId, p.win, false);
@@ -505,7 +645,23 @@
     syncModalBodyClass();
   }
 
-  // ================= 首页渲染 =================
+  // ================= 首页 & 三栏渲染 =================
+  function resultItems(testId) { return (ATLAS && ATLAS[testId]) || []; }
+
+  function testProgress(t) {
+    const items = resultItems(t.id);
+    const total = items.length;
+    const got = t.id === 'shanhai' ? unlockedBeasts.size : new Set(COL.unlocked[t.id] || []).size;
+    return { got: Math.min(got, total), total };
+  }
+
+  function totalProgress() {
+    if (!CATALOG) return { got: 0, total: 288, pct: 0 };
+    let got = 0; let total = 0;
+    CATALOG.tests.forEach(t => { const p = testProgress(t); got += p.got; total += p.total; });
+    return { got, total, pct: total ? Math.round((got / total) * 100) : 0 };
+  }
+
   function renderHeader() {
     const gMap = { f: '女', m: '男', n: '中性' };
     $('genderBtn').textContent = `措辞：${gMap[COL.gender] || '未设置'}`;
@@ -517,10 +673,9 @@
       payBtn.innerHTML = `<span class="yen">¥</span>${esc(CFG.price)} 解锁全部`;
       payBtn.className = 'pill-btn accent';
     }
-  }
-
-  function resultItems(testId) {
-    return (ATLAS && ATLAS[testId]) || [];
+    const tp = totalProgress();
+    if ($('tabAtlasCnt')) $('tabAtlasCnt').textContent = String(tp.got);
+    if ($('tabAtlasCntMob')) $('tabAtlasCntMob').textContent = String(tp.got);
   }
 
   function searchMatch(t, q) {
@@ -544,69 +699,43 @@
     const unlockedPool = CATALOG.tests.filter(t => !isLocked(t.id));
     const doneIds = new Set(COL.records.map(r => r.testId));
     const fresh = unlockedPool.filter(t => !doneIds.has(t.id));
-    if (fresh.length) {
-      startTest(fresh[Math.floor(Math.random() * fresh.length)].id);
-      return;
-    }
+    if (fresh.length) { startTest(fresh[Math.floor(Math.random() * fresh.length)].id); return; }
     if (!COL.paid && unlockedPool.length <= 1) {
-      showToast('你的免费试测已完成，解锁全站即可随机畅测全部 33 套测试！', 3000);
+      showToast(`你的免费试测已完成，解锁全站即可随机畅测全部 ${CATALOG.tests.length} 套测试！`, 3000);
       renderPayModal(null);
       return;
     }
-    if (unlockedPool.length) {
-      startTest(unlockedPool[Math.floor(Math.random() * unlockedPool.length)].id);
-    }
-  }
-
-  function testProgress(t) {
-    const items = resultItems(t.id);
-    const total = items.length;
-    const got = t.id === 'shanhai'
-      ? unlockedBeasts.size
-      : new Set(COL.unlocked[t.id] || []).size;
-    return { got: Math.min(got, total), total };
-  }
-
-  function totalProgress() {
-    let got = 0;
-    let total = 0;
-    CATALOG.tests.forEach(t => {
-      const p = testProgress(t);
-      got += p.got;
-      total += p.total;
-    });
-    return { got, total, pct: total ? Math.round((got / total) * 100) : 0 };
+    if (unlockedPool.length) startTest(unlockedPool[Math.floor(Math.random() * unlockedPool.length)].id);
   }
 
   function renderHome() {
     if (!CATALOG) return;
     renderHeader();
 
-    // 顶部状态提示
+    const tp = totalProgress();
     const hintEl = $('payhint');
     if (COL.paid) {
       hintEl.className = 'hero-status is-paid';
-      hintEl.textContent = `✓ 已解锁全站 ${CATALOG.tests.length} 套测试与 280 幅完整图鉴，无限次畅测`;
+      hintEl.textContent = `✓ 已解锁全站 ${CATALOG.tests.length} 套测试与 ${tp.total} 幅完整图鉴，无限次畅测`;
     } else if (COL.freeId) {
       const ft = testMeta(COL.freeId);
       hintEl.className = 'hero-status';
-      hintEl.textContent = `已体验免费测试「${ft ? ft.title : ''}」（可无限重测），其余测试 ¥${CFG.price} 一次买断解锁`;
+      hintEl.textContent = `已体验免费测试「${ft ? ft.title : ''}」（可无限重测），其余测试 ¥${CFG.price} 买断解锁`;
     } else {
       hintEl.className = 'hero-status';
-      hintEl.textContent = `新访客可任选 1 套完整免费试测，满意后 ¥${CFG.price} 买断解锁全站 33 套`;
+      hintEl.textContent = `新访客任选 1 套免费完整试测，满意后 ¥${CFG.price} 买断解锁全站 ${CATALOG.tests.length} 套`;
     }
 
-    // 搜索清空按钮状态
     $('searchClear').hidden = !curSearch;
 
     // 每日一测
     const daily = dailyTest();
     const dailyDone = COL.records.some(r => r.testId === daily.id);
     const dailyLocked = isLocked(daily.id);
-    const dailyCta = dailyLocked ? `¥${CFG.price} 解锁 →` : (dailyDone ? '查看结果 →' : '立即开始 →');
+    const dailyCta = dailyLocked ? '预览测试 →' : (dailyDone ? '查看结果 →' : '立即开始 →');
     $('dailyBox').innerHTML = `
       <div class="daily" role="button" tabindex="0" id="dailyCard">
-        <img class="daily-thumb" src="${encodeImgPath(daily.cover)}" alt="${esc(daily.title)}封面" loading="lazy" decoding="async">
+        <img class="daily-thumb" src="${encodeImgPath(daily.cover)}" alt="${esc(daily.title)}封面" loading="eager" decoding="async">
         <div class="daily-info">
           <small>今日推荐 · 每日一测</small>
           <b>${esc(daily.title)}</b>
@@ -616,11 +745,11 @@
       </div>
     `;
     const dc = $('dailyCard');
-    const triggerDaily = () => (dailyDone && !dailyLocked ? openDone(daily.id) : startTest(daily.id));
+    const triggerDaily = () => (dailyDone && !dailyLocked ? openDone(daily.id) : (dailyLocked ? openPreview(daily.id) : startTest(daily.id)));
     dc.addEventListener('click', triggerDaily);
     dc.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); triggerDaily(); } });
 
-    // 分类胶囊（带数量统计，flex-wrap 绝不截断）
+    // 分类胶囊
     const catCounts = { '全部': CATALOG.tests.length };
     CATALOG.tests.forEach(t => { catCounts[t.cat] = (catCounts[t.cat] || 0) + 1; });
     $('cats').innerHTML = CATALOG.cats.map(c => `
@@ -629,13 +758,10 @@
       </button>
     `).join('');
     $('cats').querySelectorAll('.catbtn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        curCat = btn.dataset.cat;
-        renderHome();
-      });
+      btn.addEventListener('click', () => { curCat = btn.dataset.cat; renderHome(); });
     });
 
-    // 测试卡片网格（无嵌套 button，语义完全规范）
+    // 测试目录网格
     const shown = CATALOG.tests.filter(t => (curCat === '全部' || t.cat === curCat) && searchMatch(t, curSearch) !== null);
     const groups = curCat === '全部'
       ? CATALOG.cats.slice(1).filter(c => shown.some(t => t.cat === c)).map(c => [c, shown.filter(t => t.cat === c)])
@@ -649,20 +775,16 @@
       const match = searchMatch(t, curSearch);
       const favOn = isFav(t.id);
       let badgeHTML = '<span class="badge-tag free">免费试测</span>';
-      if (done) {
-        badgeHTML = '<span class="badge-tag done">已测 ✓ · 看结果</span>';
-      } else if (locked) {
-        badgeHTML = `<span class="badge-tag locked">🔒 ¥${esc(CFG.price)} 解锁</span>`;
-      } else if (!COL.paid && COL.freeId === t.id) {
-        badgeHTML = '<span class="badge-tag free">免费测 · 可重测</span>';
-      } else if (COL.paid) {
-        badgeHTML = '<span class="badge-tag free">点击开始 →</span>';
-      }
+      if (done) badgeHTML = '<span class="badge-tag done">已测 ✓ · 看结果</span>';
+      else if (locked) badgeHTML = `<span class="badge-tag locked">🔒 预览 · ¥${esc(CFG.price)} 解锁</span>`;
+      else if (!COL.paid && COL.freeId === t.id) badgeHTML = '<span class="badge-tag free">免费测 · 可重测</span>';
+      else if (COL.paid) badgeHTML = '<span class="badge-tag free">点击开始 →</span>';
 
       return `
         <article class="tile ${locked ? 'locked' : ''}" data-id="${esc(t.id)}">
+          ${t.visual ? '<span class="visual-pill">纯图选</span>' : ''}
           <button type="button" class="fav ${favOn ? 'on' : ''}" data-fav="${esc(t.id)}" aria-label="${favOn ? '取消收藏' : '收藏'}${esc(t.title)}" aria-pressed="${favOn}">${favOn ? '★' : '☆'}</button>
-          <div class="tile-main" role="button" tabindex="0" data-open="${esc(t.id)}" data-done="${done ? '1' : '0'}">
+          <div class="tile-main" role="button" tabindex="0" data-open="${esc(t.id)}" data-done="${done ? '1' : '0'}" data-locked="${locked ? '1' : '0'}">
             <div class="tile-cover-wrap">
               <img class="coverimg" src="${encodeImgPath(t.cover)}" alt="${esc(t.title)}封面插画" ${eager ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'} decoding="async">
             </div>
@@ -683,20 +805,16 @@
     const gridEl = $('testGrid');
     gridEl.innerHTML = shown.length
       ? groups.map(([c, ts]) => `<div class="grouptitle">${esc(c)}</div>${ts.map(tileHTML).join('')}`).join('')
-      : '<div class="gridempty">没有找到匹配的测试或结果，试试换个关键词，或点击右上角清空搜索。</div>';
+      : '<div class="gridempty">没有找到匹配的测试或结果，试试换个关键词，或点击清空搜索。</div>';
 
-    // 绑定卡片事件（彻底消除嵌套按钮冲突）
-    gridEl.querySelectorAll('[data-fav]').forEach(btn => {
-      btn.addEventListener('click', e => toggleFav(btn.dataset.fav, e));
-    });
-    gridEl.querySelectorAll('[data-again]').forEach(btn => {
-      btn.addEventListener('click', e => {
-        e.stopPropagation();
-        startTest(btn.dataset.again);
-      });
-    });
+    gridEl.querySelectorAll('[data-fav]').forEach(btn => btn.addEventListener('click', e => toggleFav(btn.dataset.fav, e)));
+    gridEl.querySelectorAll('[data-again]').forEach(btn => btn.addEventListener('click', e => { e.stopPropagation(); startTest(btn.dataset.again); }));
     gridEl.querySelectorAll('[data-open]').forEach(el => {
-      const act = () => (el.dataset.done === '1' ? openDone(el.dataset.open) : startTest(el.dataset.open));
+      const act = () => {
+        if (el.dataset.done === '1') openDone(el.dataset.open);
+        else if (el.dataset.locked === '1') openPreview(el.dataset.open);
+        else startTest(el.dataset.open);
+      };
       el.addEventListener('click', act);
       el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(); } });
     });
@@ -719,7 +837,7 @@
         </div>
         <div class="pbar"><i style="width:${tp.pct}%"></i></div>
         <details>
-          <summary>查看 33 套测试分项进度</summary>
+          <summary>查看 ${CATALOG.tests.length} 套测试分项进度</summary>
           ${CATALOG.tests.map(t => {
             const p = testProgress(t);
             const pct = p.total ? Math.round((p.got / p.total) * 100) : 0;
@@ -745,12 +863,7 @@
     CATALOG.cats.slice(1).forEach(cat => {
       const ts = CATALOG.tests.filter(t => t.cat === cat);
       const cnt = ts.filter(t => done.has(t.id)).length;
-      list.push({
-        icon: cat[0],
-        name: `${cat}全测`,
-        desc: `完成${cat}类（${cnt}/${ts.length}）`,
-        got: ts.length > 0 && cnt === ts.length
-      });
+      list.push({ icon: cat[0], name: `${cat}全测`, desc: `完成${cat}类（${cnt}/${ts.length}）`, got: ts.length > 0 && cnt === ts.length });
     });
 
     $('badgeBox').innerHTML = `<div class="badges">${list.map(b => `
@@ -765,7 +878,7 @@
     const favs = COL.favs.map(testMeta).filter(Boolean);
     const box = $('favBox');
     if (!favs.length) {
-      box.innerHTML = '<div class="surface-card"><p class="hint">还没有收藏任何测试，点击测试封面的星标即可收进这里。</p></div>';
+      box.innerHTML = '<div class="surface-card"><p class="hint">还没有收藏任何测试，点击测试封面右上角的星标即可收进这里。</p></div>';
       return;
     }
     box.innerHTML = CATALOG.cats.slice(1)
@@ -787,7 +900,7 @@
       }).join('')).join('');
 
     box.querySelectorAll('[data-fav-open]').forEach(el => {
-      const act = () => (el.dataset.done === '1' ? openDone(el.dataset.favOpen) : startTest(el.dataset.favOpen));
+      const act = () => (el.dataset.done === '1' ? openDone(el.dataset.favOpen) : (isLocked(el.dataset.favOpen) ? openPreview(el.dataset.favOpen) : startTest(el.dataset.favOpen)));
       el.addEventListener('click', act);
       el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(); } });
     });
@@ -798,10 +911,10 @@
   function renderRecords() {
     const box = $('myBox');
     if (!COL.records.length) {
-      box.innerHTML = '<div class="surface-card"><p class="hint">还没有已测记录，先挑一个感兴趣的测试测测看吧。</p></div>';
+      box.innerHTML = '<div class="surface-card"><p class="hint">还没有已测记录，回到「探索测试」挑一套测测看吧。</p></div>';
       return;
     }
-    box.innerHTML = COL.records.slice(0, 10).map(r => {
+    box.innerHTML = COL.records.slice(0, 12).map(r => {
       const t = testMeta(r.testId);
       const dateStr = new Date(r.at).toLocaleDateString('zh-CN');
       return `
@@ -829,9 +942,7 @@
     const box = $('allWalls');
     box.innerHTML = CATALOG.tests.map((t, idx) => {
       const items = resultItems(t.id);
-      const unlockedSet = t.id === 'shanhai'
-        ? unlockedBeasts
-        : new Set(COL.unlocked[t.id] || []);
+      const unlockedSet = t.id === 'shanhai' ? unlockedBeasts : new Set(COL.unlocked[t.id] || []);
       const showAll = isPaid();
       const gotCnt = unlockedSet.size;
       const openAttr = idx === 0 ? 'open' : '';
@@ -875,9 +986,7 @@
     });
     box.querySelectorAll('details.wallbox').forEach(det => {
       det.addEventListener('toggle', () => {
-        if (det.open) {
-          det.querySelectorAll('img[loading="lazy"]').forEach(img => { img.loading = 'eager'; });
-        }
+        if (det.open) det.querySelectorAll('img[loading="lazy"]').forEach(img => { img.loading = 'eager'; });
       });
     });
     box.querySelectorAll('.wallclose').forEach(btn => {
@@ -888,10 +997,15 @@
     });
   }
 
-  // ================= 答题引擎 =================
-  function buildAestheticDeck(data) {
-    // 6 大场景 × 4 轮平衡抽样 = 24 题，确保 8 种审美风格出现次数完全均等且文案与图片严格对应！
+  // ================= 答题引擎（支持情景文本 + 通用纯图选） =================
+  function buildVisualDeck(data) {
     const templates = [[0, 1, 2, 3], [4, 5, 6, 7], [0, 2, 4, 6], [1, 3, 5, 7]];
+    const resolveImg = (scKey, styleKey) => {
+      if (data.sceneImgMap && data.sceneImgMap[scKey]) {
+        return data.sceneImgMap[scKey].replace('{style}', styleKey);
+      }
+      return `aesthetic-opt/${styleKey}_${scKey}.webp`;
+    };
     const perScene = data.scenes.map(sc => {
       const st = shuffleArr(data.styles);
       return shuffleArr(templates).map(tpl => [
@@ -899,7 +1013,7 @@
         shuffleArr(tpl.map(i => st[i])).map(sk => {
           const cap = (data.sceneCaptions && data.sceneCaptions[sk] && data.sceneCaptions[sk][sc.k]) || '';
           const weight = (data.styleWeights && data.styleWeights[sk]) || 2;
-          return [cap, { [sk]: weight }, `${sk}_${sc.k}`];
+          return [cap, { [sk]: weight }, resolveImg(sc.k, sk)];
         })
       ]);
     });
@@ -907,14 +1021,32 @@
     for (let r = 0; r < 4; r++) {
       shuffleArr(perScene.map((_, i) => i)).forEach(i => deck.push(perScene[i][r]));
     }
-    return deck;
+    const target = data.draw || deck.length;
+    if (deck.length < target) {
+      // 追加一轮均衡混合抽题（确保每风格均等）
+      const extraSt = shuffleArr(data.styles);
+      const extraTpl = [[0, 1, 2, 3], [4, 5, 6, 7], [0, 2, 4, 6], [1, 3, 5, 7]];
+      extraTpl.forEach((tpl, idx) => {
+        if (deck.length >= target) return;
+        const sc = data.scenes[idx % data.scenes.length];
+        deck.push([
+          sc.q,
+          shuffleArr(tpl.map(i => extraSt[i])).map(sk => [
+            (data.sceneCaptions && data.sceneCaptions[sk] && data.sceneCaptions[sk][sc.k]) || '',
+            { [sk]: (data.styleWeights && data.styleWeights[sk]) || 2 },
+            resolveImg(sc.k, sk)
+          ])
+        ]);
+      });
+    }
+    return deck.slice(0, target);
   }
 
   async function startTest(id) {
     const t = testMeta(id);
     if (!t) return;
     if (isLocked(id)) {
-      renderPayModal(id);
+      openPreview(id);
       return;
     }
     if (!COL.gender) {
@@ -923,11 +1055,11 @@
     }
 
     clearAllTimers();
-    let loadingHint = setTimeout(() => showToast('正在加载题目…', 2000), 250);
+    const loadingHint = setTimeout(() => showToast('正在加载题目…', 2000), 250);
     let data;
     try {
       data = await loadTest(id);
-    } catch (e) {
+    } catch {
       clearTimeout(loadingHint);
       showToast('题库加载失败，请稍后重试');
       return;
@@ -935,15 +1067,12 @@
     clearTimeout(loadingHint);
     if ($('toast') && $('toast').textContent === '正在加载题目…') $('toast').hidden = true;
 
-    let deck;
-    if (data.engine === 'aesthetic') {
-      deck = buildAestheticDeck(data);
-    } else {
-      const count = Math.min(data.draw || 20, data.q.length);
-      deck = shuffleArr(data.q).slice(0, count);
-    }
+    const isVisual = data.engine === 'aesthetic' || data.engine === 'visual';
+    const deck = isVisual
+      ? buildVisualDeck(data)
+      : shuffleArr(data.q).slice(0, Math.min(data.draw || 20, data.q.length));
 
-    quizState = { testId: id, data, deck, idx: 0, ans: [], pickLock: false };
+    quizState = { testId: id, data, deck, idx: 0, ans: [], pickLock: false, cover: t.cover, isVisual };
     closeModal();
     closePay();
     showView('quiz');
@@ -954,7 +1083,7 @@
   function renderQuestion() {
     if (!quizState) return;
     quizState.pickLock = false;
-    const { data, deck, idx, ans } = quizState;
+    const { data, deck, idx, ans, cover, isVisual } = quizState;
     const total = deck.length;
     const pct = Math.round(((idx + 1) / total) * 100);
 
@@ -969,14 +1098,14 @@
     const qText = data.engine === 'shanhai' ? shTxt(rawQ, 1) : rawQ;
     const opts = item[1];
 
-    if (data.engine === 'aesthetic') {
+    if (isVisual) {
       $('qbox').innerHTML = `
         <div class="q-card">
           <p class="q">${esc(qText)}</p>
           <div class="imggrid">
-            ${opts.map(([cap, , imgKey], i) => `
+            ${opts.map(([cap, , imgRel], i) => `
               <button type="button" class="imgopt ${ans[idx] === i ? 'sel' : ''}" data-opt="${i}">
-                <span class="ph2"><img src="${encodeImgPath(`aesthetic-opt/${imgKey}.webp`)}" alt="${esc(cap || `选项${'ABCD'[i]}`)}" decoding="async"></span>
+                <span class="ph2"><img src="${encodeImgPath(imgRel)}" alt="${esc(cap || `选项${'ABCD'[i]}`)}" decoding="async"></span>
                 <span class="cap">${'ABCD'[i]}${cap ? `. ${esc(cap)}` : ''}</span>
               </button>
             `).join('')}
@@ -986,6 +1115,13 @@
     } else {
       $('qbox').innerHTML = `
         <div class="q-card">
+          <div class="quiz-banner">
+            <img src="${encodeImgPath(cover)}" alt="" aria-hidden="true">
+            <div class="quiz-banner-inner">
+              <small>观己图鉴 · 凭第一直觉作答</small>
+              <strong>${esc(data.title)}</strong>
+            </div>
+          </div>
           <p class="q">${esc(qText)}</p>
           ${opts.map((o, i) => {
             const rawOpt = (COL.gender === 'm' && o[2]) || (COL.gender === 'n' && o[3]) || o[0];
@@ -1010,11 +1146,8 @@
     later(() => {
       if (!quizState) return;
       quizState.idx++;
-      if (quizState.idx < quizState.deck.length) {
-        renderQuestion();
-      } else {
-        finishQuiz();
-      }
+      if (quizState.idx < quizState.deck.length) renderQuestion();
+      else finishQuiz();
     }, 260);
   }
 
@@ -1025,17 +1158,10 @@
     renderQuestion();
   }
 
-  // ================= 计分与结果渲染 =================
+  // ================= 结果渲染 + 雷达图 + 小红书一键配文 =================
   function genericSectionsHTML(copy, openFirst = true) {
     const order = ['性格', '隐藏面', '人际', '恋爱', '工作', '雷区', '适合搭子', '幸运物', '忠告'];
-    const labels = {
-      '性格': '性格底色',
-      '人际': '人际关系',
-      '恋爱': '恋爱模式',
-      '工作': '工作学习',
-      '雷区': '雷区提醒',
-      '忠告': '一句话忠告'
-    };
+    const labels = { '性格': '性格底色', '人际': '人际关系', '恋爱': '恋爱模式', '工作': '工作学习', '雷区': '雷区提醒', '忠告': '一句话忠告' };
     const items = order.filter(k => copy && copy[k]);
     return {
       count: items.length,
@@ -1048,7 +1174,7 @@
     };
   }
 
-  function beastSectionsHTML(b, bloodHTML) {
+  function beastSectionsHTML(b, bloodHTML, radarHTML) {
     const a = b.analysis || {};
     const stats = Object.entries(b.stats).map(([k, v]) => vrow(k, v)).join('');
     const map = [
@@ -1058,7 +1184,7 @@
 
     const parts = [];
     if (bloodHTML) {
-      parts.push(`<details open><summary>血脉构成</summary><div class="body">${bloodHTML}<p>主系血脉决定你的本命异兽，副系是藏在性格里的另一面。</p></div></details>`);
+      parts.push(`<details open><summary>血脉构成与六维雷达图</summary><div class="body"><div class="radar-layout">${radarHTML || ''}<div>${bloodHTML}<p>主系血脉决定你的本命异兽，副系是藏在性格里的另一面。</p></div></div></div></details>`);
     }
     parts.push(`<details open><summary>四维图谱</summary><div class="body">${stats}</div></details>`);
     parts.push(`<details open><summary>性格底色</summary><div class="body"><p><b>${esc(shTxt(b.trait))}</b></p><p>${esc(shTxt(a.personality || b.desc))}</p><div class="traits">${b.tags.map(t => `<span>${esc(shTxt(t))}</span>`).join('')}</div></div></details>`);
@@ -1123,9 +1249,11 @@
         </div>
       `;
 
-      const bloodHTML = vrows(sorted, (k, i) => data.series[k].name + (i === 0 ? ' · 主' : i === 1 ? ' · 副' : '')).join('');
-      const secs = beastSectionsHTML(b, bloodHTML);
-      $('analysis').innerHTML = `<h2>完整深度解析</h2><p class="hint">你的血脉构成与「${esc(b.name)}」的 ${secs.count} 项性格图谱，点开细看。</p>${secs.html}`;
+      const nameFn = (k, i) => data.series[k].name + (i === 0 ? ' · 主' : i === 1 ? ' · 副' : '');
+      const bloodHTML = vrows(sorted, nameFn).join('');
+      const radarHTML = renderRadarSVG(sorted, k => data.series[k].name);
+      const secs = beastSectionsHTML(b, bloodHTML, radarHTML);
+      $('analysis').innerHTML = `<h2>完整深度解析</h2><p class="hint">你的血脉雷达图与「${esc(b.name)}」的 ${secs.count} 项性格图谱，点开细看。</p>${secs.html}`;
       renderResultActions('shanhai', b.id, false);
     } else {
       const score = {};
@@ -1181,27 +1309,31 @@
           <div class="traits">${tagsHTML}</div>
           <div class="rcard-meta-box">
             最高维度 <b>${esc(b.n)} ${ps[0]}%</b> · 次高维度 <b>${esc(names[secondKey])} ${ps[1]}%</b>
-            ${b.copy && (b.copy['适合搭子'] || b.copy['幸运物']) ? `<br>适合搭子 <b>${esc(shTxt(b.copy['适合搭子'] || ''))}</b>` : ''}
+            ${b.copy && b.copy['适合搭子'] ? `<br>适合搭子 <b>${esc(shTxt(b.copy['适合搭子']))}</b>` : ''}
           </div>
         </div>
       `;
 
       const bars = vrows(sorted, k => names[k]).join('');
+      const radarHTML = renderRadarSVG(sorted, k => names[k]);
       const secs = genericSectionsHTML(b.copy || {}, false);
       const totalSecs = secs.count + 1;
       $('analysis').innerHTML = `
         <h2>完整深度解析</h2>
-        <p class="hint">你的「${esc(data.title)}」维度分布与「${esc(b.n)}」的 ${totalSecs} 项性格图谱，点开慢慢看。</p>
+        <p class="hint">你的「${esc(data.title)}」维度雷达图与「${esc(b.n)}」的 ${totalSecs} 项性格图谱，点开细看。</p>
         <details open>
-          <summary>维度分布构成</summary>
-          <div class="body">${bars}<p>最高维度决定了你的核心结果，次高维度（${esc(names[secondKey])} ${ps[1]}%）则是藏在你日常里的另一面。</p></div>
+          <summary>维度雷达图与分布构成</summary>
+          <div class="body">
+            <div class="radar-layout">
+              ${radarHTML}
+              <div>${bars}<p>最高维度决定了你的核心图鉴，次高维度（${esc(names[secondKey])} ${ps[1]}%）则是藏在你日常里的另一面。</p></div>
+            </div>
+          </div>
         </details>
         ${secs.html}
       `;
 
-      if (data.private) {
-        askSaveChoice(testId, win, b.n);
-      }
+      if (data.private) askSaveChoice(testId, win, b.n);
     }
 
     $('savebox').hidden = true;
@@ -1210,7 +1342,45 @@
     setHash(`#/result/${encodeURIComponent(testId)}/${encodeURIComponent(lastResult.resultKey)}`);
   }
 
-  // ================= 推荐下一个测试 =================
+  function copyXiaohongshuText() {
+    if (!lastResult) return;
+    const r = lastResult;
+    const name = r.kind === 'beast' ? r.b.name : r.b.n;
+    const quote = shTxt(r.b.quote || '');
+    const text = [
+      `在「观己图鉴」测完了【${r.title}】，我的专属图鉴是：${name} ✨`,
+      quote ? `「${quote}」` : '',
+      `本来只是随手测测，结果九维解析和雷达图准到有点起鸡皮疙瘩！工笔插画海报也好好看，直接存下来当壁纸了～`,
+      `你们测出来是什么？来评论区晒图比一比 👇`,
+      `#观己图鉴 #${r.title} #东方美学 #性格测试 #心理测试 #工笔插画`
+    ].filter(Boolean).join('\n');
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        showToast('✓ 已复制小红书晒图配文，可直接去发笔记粘贴！', 3000);
+      }).catch(() => fallbackCopy(text));
+    } else {
+      fallbackCopy(text);
+    }
+  }
+
+  function fallbackCopy(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      showToast('✓ 已复制小红书晒图配文，可直接粘贴！', 3000);
+    } catch {
+      showToast('复制失败，请手动长按复制结果文案');
+    }
+    ta.remove();
+  }
+
+  // ================= 推荐下一个 =================
   function nextTest(curId) {
     const cur = testMeta(curId) || { id: curId, cat: '' };
     const done = new Set(COL.records.map(r => r.testId));
@@ -1220,6 +1390,7 @@
       .map((t, i) => {
         let sc = 0;
         if (!done.has(t.id)) sc += 100;
+        if (t.visual) sc += 18;
         if ((rel[cur.id] || []).includes(t.id)) sc += 40;
         else if ((rel[t.id] || []).includes(cur.id)) sc += 25;
         if (t.cat === cur.cat) sc += 20;
@@ -1237,7 +1408,7 @@
       ${noFav ? '' : `<button type="button" class="favbtn" id="resFavBtn">${isFav(testId) ? '★ 已收藏这个测试' : '☆ 收藏这个测试'}</button>`}
       ${nx ? `
         <div class="nextcard" role="button" tabindex="0" id="nextTestCard">
-          <small>测完推荐下一个${nx.cat === (testMeta(testId)?.cat) ? ` · 同为${nx.cat}类` : ''}${doneNx ? '' : ' · 还没测过'}${lockNx ? ` · ¥${CFG.price} 解锁` : ''}</small>
+          <small>测完推荐下一个${nx.visual ? ' · 纯图选' : ''}${doneNx ? '' : ' · 还没测过'}${lockNx ? ` · 预览 / ¥${CFG.price} 解锁` : ''}</small>
           <b>${esc(nx.title)}</b>
           <p>${esc(nx.desc)} →</p>
         </div>
@@ -1247,13 +1418,13 @@
     if (fb) fb.addEventListener('click', e => toggleFav(testId, e));
     const nc = $('nextTestCard');
     if (nc) {
-      const go = () => startTest(nx.id);
+      const go = () => (lockNx ? openPreview(nx.id) : startTest(nx.id));
       nc.addEventListener('click', go);
       nc.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
     }
   }
 
-  // ================= 详情弹窗（已测记录 / 图鉴墙） =================
+  // ================= 详情弹窗 =================
   function openDone(testId) {
     const r = COL.records.find(x => x.testId === testId);
     if (r) openRecord(r.testId, r.resultKey);
@@ -1262,17 +1433,12 @@
 
   async function openRecord(testId, key) {
     let data;
-    try {
-      data = await loadTest(testId);
-    } catch {
-      showToast('详情加载失败，请重试');
-      return;
-    }
+    try { data = await loadTest(testId); } catch { showToast('详情加载失败，请重试'); return; }
 
     if (testId === 'shanhai') {
       const b = data.beasts.find(x => x.id === key);
       if (!b) return;
-      const secs = beastSectionsHTML(b, '');
+      const secs = beastSectionsHTML(b, '', '');
       $('mbox').innerHTML = `
         <button type="button" class="modal-x" id="modalCloseX" aria-label="关闭详情">×</button>
         <div class="eyebrow">${esc(data.series[b.series].name)} · ${esc(b.tierName)}档</div>
@@ -1323,15 +1489,12 @@
 
     $('modalCloseX').addEventListener('click', closeModal);
     $('modalCloseBtn').addEventListener('click', closeModal);
-    $('modalRetry').addEventListener('click', () => {
-      closeModal();
-      startTest(testId);
-    });
+    $('modalRetry').addEventListener('click', () => { closeModal(); startTest(testId); });
     $('modal').hidden = false;
     syncModalBodyClass();
   }
 
-  // ================= 海报绘图工具（结果卡 + 双人对比卡） =================
+  // ================= 海报绘图（结果卡带六维雷达图 + 双人对比卡） =================
   function loadImg(src) {
     return new Promise((res, rej) => {
       const im = new Image();
@@ -1343,55 +1506,33 @@
   }
 
   function wrapText(ctx, text, x, y, maxW, lh, maxLines = 6) {
-    let line = '';
-    let yy = y;
-    let lines = 0;
+    let line = ''; let yy = y; let lines = 0;
     for (const ch of String(text || '')) {
       if (ctx.measureText(line + ch).width > maxW && line) {
         lines++;
-        if (lines >= maxLines) {
-          ctx.fillText(line.slice(0, -1) + '…', x, yy);
-          return yy + lh;
-        }
-        ctx.fillText(line, x, yy);
-        yy += lh;
-        line = ch;
-      } else {
-        line += ch;
-      }
+        if (lines >= maxLines) { ctx.fillText(line.slice(0, -1) + '…', x, yy); return yy + lh; }
+        ctx.fillText(line, x, yy); yy += lh; line = ch;
+      } else line += ch;
     }
-    if (line) {
-      ctx.fillText(line, x, yy);
-      yy += lh;
-    }
+    if (line) { ctx.fillText(line, x, yy); yy += lh; }
     return yy;
   }
 
   function drawPosterFooter(ctx, W, H) {
     const footY = H - 208;
-    // 分隔虚线
     ctx.save();
-    ctx.strokeStyle = '#D8C9AE';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([8, 8]);
-    ctx.beginPath();
-    ctx.moveTo(72, footY - 18);
-    ctx.lineTo(W - 72, footY - 18);
-    ctx.stroke();
+    ctx.strokeStyle = '#D8C9AE'; ctx.lineWidth = 2; ctx.setLineDash([8, 8]);
+    ctx.beginPath(); ctx.moveTo(72, footY - 18); ctx.lineTo(W - 72, footY - 18); ctx.stroke();
     ctx.restore();
 
-    // 左下真二维码
     const qrSize = 132;
     if (typeof window.drawQRCode === 'function') {
       try {
         window.drawQRCode(ctx, CFG.siteUrl || 'https://test.tynriclab.cv/', 72, footY + 6, qrSize, '#1E1A15', '#FFFDF9');
-        ctx.strokeStyle = '#CEBFA4';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(72, footY + 6, qrSize, qrSize);
+        ctx.strokeStyle = '#CEBFA4'; ctx.lineWidth = 2; ctx.strokeRect(72, footY + 6, qrSize, qrSize);
       } catch {}
     }
 
-    // 中间品牌说明（绝无重叠）
     ctx.save();
     ctx.textAlign = 'left';
     ctx.fillStyle = '#B3402A';
@@ -1405,132 +1546,87 @@
     ctx.fillText('test.tynriclab.cv', 228, footY + 140);
     ctx.restore();
 
-    // 右下朱砂印章
     ctx.save();
     ctx.translate(W - 140, footY + 74);
     ctx.rotate(-0.08);
-    ctx.strokeStyle = '#B3402A';
-    ctx.lineWidth = 5;
-    ctx.strokeRect(-56, -56, 112, 112);
-    ctx.fillStyle = '#B3402A';
-    ctx.font = 'bold 36px "Songti SC", "Noto Serif CJK SC", serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('观己', 0, -6);
-    ctx.fillText('图鉴', 0, 38);
+    ctx.strokeStyle = '#B3402A'; ctx.lineWidth = 5; ctx.strokeRect(-56, -56, 112, 112);
+    ctx.fillStyle = '#B3402A'; ctx.font = 'bold 36px "Songti SC", "Noto Serif CJK SC", serif'; ctx.textAlign = 'center';
+    ctx.fillText('观己', 0, -6); ctx.fillText('图鉴', 0, 38);
     ctx.restore();
   }
 
   async function makeCardBlob() {
     if (!lastResult) throw new Error('暂无结果');
     const r = lastResult;
-    const W = 1080;
-    const H = 1520;
-    const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
+    const W = 1080; const H = 1560;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
     const x = c.getContext('2d');
 
-    // 纸张底色与双线框
-    x.fillStyle = '#FAF6EE';
-    x.fillRect(0, 0, W, H);
-    x.strokeStyle = '#1E1A15';
-    x.lineWidth = 5;
-    x.strokeRect(32, 32, W - 64, H - 64);
-    x.strokeStyle = '#D8C9AE';
-    x.lineWidth = 2;
-    x.strokeRect(44, 44, W - 88, H - 88);
+    x.fillStyle = '#FAF6EE'; x.fillRect(0, 0, W, H);
+    x.strokeStyle = '#1E1A15'; x.lineWidth = 5; x.strokeRect(32, 32, W - 64, H - 64);
+    x.strokeStyle = '#D8C9AE'; x.lineWidth = 2; x.strokeRect(44, 44, W - 88, H - 88);
 
-    // 顶部朱砂签
-    x.fillStyle = '#B3402A';
-    x.fillRect(72, 72, 180, 56);
-    x.fillStyle = '#FFFDF9';
-    x.font = 'bold 30px "Songti SC", "Noto Serif CJK SC", serif';
-    x.textAlign = 'center';
+    x.fillStyle = '#B3402A'; x.fillRect(72, 72, 180, 56);
+    x.fillStyle = '#FFFDF9'; x.font = 'bold 30px "Songti SC", "Noto Serif CJK SC", serif'; x.textAlign = 'center';
     x.fillText('观己图鉴', 162, 111);
 
-    x.textAlign = 'right';
-    x.fillStyle = '#766A59';
-    x.font = '26px "PingFang SC", sans-serif';
-    const subTag = r.kind === 'beast'
-      ? `${CATALOG.series[r.mainKey].name} · ${r.b.tierName}档`
-      : `${r.title} · 专属结果`;
+    x.textAlign = 'right'; x.fillStyle = '#766A59'; x.font = '26px "PingFang SC", sans-serif';
+    const subTag = r.kind === 'beast' ? `${CATALOG.series[r.mainKey].name} · ${r.b.tierName}档` : `${r.title} · 专属图鉴`;
     x.fillText(subTag, W - 72, 110);
 
-    // 插画框（居中无变形）
-    const box = { x: 72, y: 156, w: W - 144, h: 520 };
-    x.fillStyle = '#F2E9D8';
-    x.fillRect(box.x, box.y, box.w, box.h);
+    // 顶部大图
+    const box = { x: 72, y: 154, w: W - 144, h: 500 };
+    x.fillStyle = '#F2E9D8'; x.fillRect(box.x, box.y, box.w, box.h);
     try {
       const im = await loadImg(encodeImgPath(r.imgPath));
       const sc = Math.min(box.w / im.width, box.h / im.height);
-      const iw = im.width * sc;
-      const ih = im.height * sc;
+      const iw = im.width * sc; const ih = im.height * sc;
       x.drawImage(im, box.x + (box.w - iw) / 2, box.y + (box.h - ih) / 2, iw, ih);
     } catch {}
-    x.strokeStyle = '#E3D8C3';
-    x.lineWidth = 2;
-    x.strokeRect(box.x, box.y, box.w, box.h);
+    x.strokeStyle = '#E3D8C3'; x.lineWidth = 2; x.strokeRect(box.x, box.y, box.w, box.h);
 
-    let y = box.y + box.h + 76;
+    // 标题 + 金句 + 简介
+    let y = box.y + box.h + 74;
     x.textAlign = 'left';
+    const nameStr = r.kind === 'beast' ? r.b.name : r.b.n;
+    x.fillStyle = '#1E1A15'; x.font = 'bold 70px "Songti SC", "Noto Serif CJK SC", serif';
+    x.fillText(nameStr, 72, y);
+    y += 52;
 
-    if (r.kind === 'beast') {
-      const b = r.b;
-      x.fillStyle = '#1E1A15';
-      x.font = 'bold 74px "Songti SC", "Noto Serif CJK SC", serif';
-      x.fillText(b.name, 72, y);
-      x.fillStyle = '#A67C2E';
-      x.font = '32px "PingFang SC", sans-serif';
-      x.fillText(`${b.pinyin} · ${shTxt(b.title)}`, 72, y + 48);
-      y += 108;
-
-      x.fillStyle = '#B3402A';
-      x.font = 'bold 36px "Songti SC", "Noto Serif CJK SC", serif';
-      y = wrapText(x, `「${shTxt(b.quote)}」`, 72, y, W - 144, 50, 2) + 18;
-
-      const ps = pct100(r.sorted.map(([, v]) => v));
-      x.fillStyle = '#1E1A15';
-      x.font = '32px "PingFang SC", sans-serif';
-      x.fillText(`主系血脉：${CATALOG.series[r.mainKey].name} ${ps[0]}%   副系血脉：${CATALOG.series[r.subKey].name} ${ps[1]}%`, 72, y);
-      y += 54;
-      x.fillStyle = '#5C5244';
-      x.font = '29px "PingFang SC", sans-serif';
-      x.fillText(Object.entries(b.stats).map(([k, v]) => `${k} ${v}`).join(' · '), 72, y);
-      y += 52;
-      x.fillText(`异兽搭子：${b.partner}   ·   幸运物：${shTxt(b.lucky)}`, 72, y);
-    } else {
-      const b = r.b;
-      x.fillStyle = '#1E1A15';
-      x.font = 'bold 70px "Songti SC", "Noto Serif CJK SC", serif';
-      x.fillText(b.n, 72, y);
-      y += 58;
-
-      if (b.quote) {
-        x.fillStyle = '#B3402A';
-        x.font = 'bold 35px "Songti SC", "Noto Serif CJK SC", serif';
-        y = wrapText(x, `「${shTxt(b.quote)}」`, 72, y, W - 144, 48, 2) + 14;
-      }
-
-      x.fillStyle = '#5C5244';
-      x.font = '30px "PingFang SC", sans-serif';
-      y = wrapText(x, shTxt(b.d), 72, y, W - 144, 46, 3) + 18;
-
-      // Top 4 维度条
-      const ps = pct100(r.sorted.map(([, v]) => v));
-      const rows = r.sorted.map((item, i) => [item[0], ps[i]]).filter(([, p]) => p > 0).slice(0, 4);
-      x.font = '28px "PingFang SC", sans-serif';
-      rows.forEach(([k, pct], i) => {
-        x.fillStyle = '#1E1A15';
-        x.fillText(r.names[k] || k, 72, y);
-        x.fillStyle = '#EFE4CD';
-        x.fillRect(300, y - 24, 540, 22);
-        x.fillStyle = i === 0 ? '#B3402A' : i === 1 ? '#8B9B6E' : '#A67C2E';
-        x.fillRect(300, y - 24, (540 * pct) / 100, 22);
-        x.fillStyle = '#1E1A15';
-        x.fillText(`${pct}%`, 864, y);
-        y += 46;
-      });
+    if (r.b.quote) {
+      x.fillStyle = '#B3402A'; x.font = 'bold 34px "Songti SC", "Noto Serif CJK SC", serif';
+      y = wrapText(x, `「${shTxt(r.b.quote)}」`, 72, y, W - 144, 48, 2) + 12;
     }
+
+    x.fillStyle = '#5C5244'; x.font = '28px "PingFang SC", sans-serif';
+    const descStr = r.kind === 'beast' ? shTxt(r.b.desc) : shTxt(r.b.d);
+    y = wrapText(x, descStr, 72, y, W - 144, 42, 3) + 26;
+
+    // 底部左：六维雷达图；右：Top 4 维度条
+    const nameFn = r.kind === 'beast' ? k => CATALOG.series[k].name : k => r.names[k] || k;
+    const radarCenterY = Math.min(y + 135, H - 375);
+    drawCanvasRadar(x, 260, radarCenterY, 108, r.sorted, nameFn);
+
+    const ps = pct100(r.sorted.map(([, v]) => v));
+    const rows = r.sorted.map((item, i) => [item[0], ps[i]]).filter(([, p]) => p > 0).slice(0, 4);
+    let ry = radarCenterY - 78;
+    x.textAlign = 'left';
+    x.font = 'bold 26px "Songti SC", serif';
+    x.fillStyle = '#1E1A15';
+    x.fillText('核心维度分布', 486, ry - 26);
+    x.font = '25px "PingFang SC", sans-serif';
+    rows.forEach(([k, pct], i) => {
+      const lbl = nameFn(k);
+      x.fillStyle = '#1E1A15';
+      x.fillText(lbl.length > 5 ? lbl.slice(0, 5) : lbl, 486, ry + 18);
+      x.fillStyle = '#EFE4CD';
+      x.fillRect(628, ry - 2, 290, 20);
+      x.fillStyle = i === 0 ? '#B3402A' : i === 1 ? '#8B9B6E' : '#A67C2E';
+      x.fillRect(628, ry - 2, (290 * pct) / 100, 20);
+      x.fillStyle = '#1E1A15';
+      x.fillText(`${pct}%`, 934, ry + 18);
+      ry += 48;
+    });
 
     drawPosterFooter(x, W, H);
     return new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('生成失败'))), 'image/png'));
@@ -1538,19 +1634,13 @@
 
   function safeExportFilename(prefix, testId, key) {
     const cleanKey = String(key || 'card').replace(/[^a-zA-Z0-9_-]/g, '');
-    const suffix = cleanKey ? `${testId}-${cleanKey}` : testId;
-    return `${prefix}-${suffix}.png`;
+    return `${prefix}-${testId}${cleanKey ? '-' + cleanKey : ''}.png`;
   }
 
   async function saveCard() {
-    const btn = $('savebtn');
-    const status = $('savestatus');
-    const box = $('savebox');
-    btn.disabled = true;
-    const oldText = btn.textContent;
-    btn.textContent = '正在绘制高清结果卡…';
-    status.textContent = '';
-    status.className = 'status-msg';
+    const btn = $('savebtn'); const status = $('savestatus'); const box = $('savebox');
+    btn.disabled = true; const oldText = btn.textContent; btn.textContent = '正在绘制高清海报…';
+    status.textContent = ''; status.className = 'status-msg';
 
     try {
       const blob = await makeCardBlob();
@@ -1561,29 +1651,23 @@
 
       if (/MicroMessenger/i.test(navigator.userAgent)) {
         box.hidden = false;
-        $('savehint').textContent = '微信内长按上方图片，即可保存到相册';
-        status.textContent = '结果卡已生成，长按下方图片保存';
-        status.className = 'status-msg ok';
+        $('savehint').textContent = '微信内长按上方图片即可保存到相册';
+        status.textContent = '海报已生成，长按下方图片保存';
       } else {
-        const a = document.createElement('a');
-        a.href = saveCardURL;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
+        const a = document.createElement('a'); a.href = saveCardURL; a.download = filename;
+        document.body.appendChild(a); a.click(); a.remove();
         box.hidden = false;
-        $('savehint').textContent = '已触发自动下载；若未弹出，也可长按或右键保存上方图片';
-        status.textContent = `已生成结果卡（${filename}）`;
-        status.className = 'status-msg ok';
+        $('savehint').textContent = '已触发自动下载；搭配右侧「复制小红书晒图配文」可直接发笔记';
+        status.textContent = `已生成海报（${filename}）`;
       }
+      status.className = 'status-msg ok';
       box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     } catch (e) {
       status.textContent = `生成失败，请重试（${e.message || e}）`;
       status.className = 'status-msg err';
       box.hidden = true;
     } finally {
-      btn.disabled = false;
-      btn.textContent = oldText;
+      btn.disabled = false; btn.textContent = oldText;
     }
   }
 
@@ -1591,7 +1675,11 @@
   function renderCompare() {
     const box = $('compareBox');
     if (COL.records.length < 2) {
-      box.innerHTML = '<p class="hint">完成并保存至少 2 套测试结果后，即可在这里任选两条生成双人契合对比海报。</p>';
+      box.innerHTML = `
+        <p class="hint" style="margin-bottom:14px">完成并保存至少 2 套测试结果后，即可在这里任选两条生成双人契合对比海报。</p>
+        <button type="button" class="btn primary sm" id="cmpGoExplore" style="width:auto">去「探索测试」再测一套 →</button>
+      `;
+      $('cmpGoExplore').addEventListener('click', () => switchTab('explore'));
       return;
     }
     compareSelA = Math.min(compareSelA, COL.records.length - 1);
@@ -1619,16 +1707,11 @@
   }
 
   async function saveCompare() {
-    const btn = $('cmpBtn');
-    const status = $('cmpstatus');
-    btn.disabled = true;
-    const old = btn.textContent;
-    btn.textContent = '正在绘制对比海报…';
-    status.textContent = '';
+    const btn = $('cmpBtn'); const status = $('cmpstatus');
+    btn.disabled = true; const old = btn.textContent; btn.textContent = '正在绘制对比海报…'; status.textContent = '';
 
     try {
-      const ra = COL.records[compareSelA];
-      const rb = COL.records[compareSelB];
+      const ra = COL.records[compareSelA]; const rb = COL.records[compareSelB];
       const [da, db] = await Promise.all([loadTest(ra.testId), loadTest(rb.testId)]);
 
       const infoOf = (r, data) => {
@@ -1640,96 +1723,60 @@
         return { title: data.title, name: x ? x.n : r.resultName, quote: x ? shTxt(x.quote || '') : '', desc: x ? shTxt(x.d) : '', img: x ? x.img : '' };
       };
 
-      const A = infoOf(ra, da);
-      const B = infoOf(rb, db);
-      const W = 1080;
-      const H = 1400;
-      const c = document.createElement('canvas');
-      c.width = W;
-      c.height = H;
+      const A = infoOf(ra, da); const B = infoOf(rb, db);
+      const W = 1080; const H = 1400;
+      const c = document.createElement('canvas'); c.width = W; c.height = H;
       const x = c.getContext('2d');
 
-      x.fillStyle = '#FAF6EE';
-      x.fillRect(0, 0, W, H);
-      x.strokeStyle = '#1E1A15';
-      x.lineWidth = 5;
-      x.strokeRect(32, 32, W - 64, H - 64);
+      x.fillStyle = '#FAF6EE'; x.fillRect(0, 0, W, H);
+      x.strokeStyle = '#1E1A15'; x.lineWidth = 5; x.strokeRect(32, 32, W - 64, H - 64);
 
-      x.fillStyle = '#B3402A';
-      x.fillRect(72, 68, 180, 56);
-      x.fillStyle = '#FFFDF9';
-      x.font = 'bold 30px "Songti SC", "Noto Serif CJK SC", serif';
-      x.textAlign = 'center';
+      x.fillStyle = '#B3402A'; x.fillRect(72, 68, 180, 56);
+      x.fillStyle = '#FFFDF9'; x.font = 'bold 30px "Songti SC", "Noto Serif CJK SC", serif'; x.textAlign = 'center';
       x.fillText('观己图鉴', 162, 107);
-      x.fillStyle = '#1E1A15';
-      x.font = 'bold 46px "Songti SC", "Noto Serif CJK SC", serif';
+      x.fillStyle = '#1E1A15'; x.font = 'bold 46px "Songti SC", "Noto Serif CJK SC", serif';
       x.fillText('双人契合对比', W / 2 + 80, 112);
 
       const drawCol = async (info, cx) => {
-        const w = 420;
-        let y = 196;
-        x.fillStyle = '#B3402A';
-        x.font = 'bold 28px "PingFang SC", sans-serif';
-        x.textAlign = 'center';
-        x.fillText(info.title, cx, y);
-        y += 24;
+        const w = 420; let y = 196;
+        x.fillStyle = '#B3402A'; x.font = 'bold 28px "PingFang SC", sans-serif'; x.textAlign = 'center';
+        x.fillText(info.title, cx, y); y += 24;
 
         const box = { x: cx - w / 2, y, w, h: 480 };
-        x.fillStyle = '#F2E9D8';
-        x.fillRect(box.x, box.y, box.w, box.h);
+        x.fillStyle = '#F2E9D8'; x.fillRect(box.x, box.y, box.w, box.h);
         if (info.img) {
           try {
             const im = await loadImg(encodeImgPath(info.img));
             const sc = Math.min(box.w / im.width, box.h / im.height);
-            const iw = im.width * sc;
-            const ih = im.height * sc;
+            const iw = im.width * sc; const ih = im.height * sc;
             x.drawImage(im, box.x + (box.w - iw) / 2, box.y + (box.h - ih) / 2, iw, ih);
           } catch {}
         }
-        x.strokeStyle = '#E3D8C3';
-        x.lineWidth = 2;
-        x.strokeRect(box.x, box.y, box.w, box.h);
+        x.strokeStyle = '#E3D8C3'; x.lineWidth = 2; x.strokeRect(box.x, box.y, box.w, box.h);
 
         y = box.y + box.h + 64;
-        x.fillStyle = '#1E1A15';
-        x.font = 'bold 50px "Songti SC", "Noto Serif CJK SC", serif';
-        x.fillText(info.name, cx, y);
-        y += 48;
+        x.fillStyle = '#1E1A15'; x.font = 'bold 50px "Songti SC", "Noto Serif CJK SC", serif';
+        x.fillText(info.name, cx, y); y += 48;
 
         x.textAlign = 'left';
         if (info.quote) {
-          x.fillStyle = '#B3402A';
-          x.font = 'bold 28px "Songti SC", "Noto Serif CJK SC", serif';
+          x.fillStyle = '#B3402A'; x.font = 'bold 28px "Songti SC", "Noto Serif CJK SC", serif';
           y = wrapText(x, `「${info.quote}」`, cx - w / 2, y, w, 40, 2) + 8;
         }
-        x.fillStyle = '#5C5244';
-        x.font = '26px "PingFang SC", sans-serif';
+        x.fillStyle = '#5C5244'; x.font = '26px "PingFang SC", sans-serif';
         wrapText(x, info.desc, cx - w / 2, y, w, 38, 3);
       };
 
-      await drawCol(A, 300);
-      await drawCol(B, 780);
+      await drawCol(A, 300); await drawCol(B, 780);
 
-      // 中间 VS 徽章
-      x.fillStyle = '#B3402A';
-      x.beginPath();
-      x.arc(W / 2, 460, 50, 0, Math.PI * 2);
-      x.fill();
-      x.fillStyle = '#FFFDF9';
-      x.font = 'bold 38px "Songti SC", serif';
-      x.textAlign = 'center';
-      x.fillText('VS', W / 2, 474);
+      x.fillStyle = '#B3402A'; x.beginPath(); x.arc(W / 2, 460, 50, 0, Math.PI * 2); x.fill();
+      x.fillStyle = '#FFFDF9'; x.font = 'bold 38px "Songti SC", serif'; x.textAlign = 'center'; x.fillText('VS', W / 2, 474);
 
-      // 趣味契合度
-      let h = 0;
-      const seed = `${ra.testId}:${ra.resultKey}|${rb.testId}:${rb.resultKey}`;
+      let h = 0; const seed = `${ra.testId}:${ra.resultKey}|${rb.testId}:${rb.resultKey}`;
       for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-      const same = ra.testId === rb.testId;
-      const ta = testMeta(ra.testId);
-      const tb = testMeta(rb.testId);
+      const same = ra.testId === rb.testId; const ta = testMeta(ra.testId); const tb = testMeta(rb.testId);
       const tag = same ? '同测对比' : (ta && tb && ta.cat === tb.cat ? '同分类对比' : '跨界组合');
-      x.fillStyle = '#1E1A15';
-      x.font = 'bold 34px "Songti SC", "Noto Serif CJK SC", serif';
+      x.fillStyle = '#1E1A15'; x.font = 'bold 34px "Songti SC", "Noto Serif CJK SC", serif';
       x.fillText(`${tag} · 趣味契合指数 ${68 + (h % 31)}%`, W / 2, H - 246);
 
       drawPosterFooter(x, W, H);
@@ -1737,34 +1784,26 @@
       const blob = await new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('toBlob failed'))), 'image/png'));
       if (compareURL) URL.revokeObjectURL(compareURL);
       compareURL = URL.createObjectURL(blob);
-      const img = $('compareImg');
-      img.src = compareURL;
-      img.hidden = false;
+      const img = $('compareImg'); img.src = compareURL; img.hidden = false;
 
-      const a = document.createElement('a');
-      a.href = compareURL;
-      a.download = 'guanji-compare-card.png';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      const a = document.createElement('a'); a.href = compareURL; a.download = 'guanji-compare-card.png';
+      document.body.appendChild(a); a.click(); a.remove();
       status.textContent = '对比海报已生成并开始下载，长按图片也可保存';
       status.className = 'status-msg ok';
     } catch (e) {
       status.textContent = `生成失败，请重试（${e.message || e}）`;
       status.className = 'status-msg err';
     } finally {
-      btn.disabled = false;
-      btn.textContent = old;
+      btn.disabled = false; btn.textContent = old;
     }
   }
 
-  // ================= 路由响应与事件绑定 =================
+  // ================= 路由与事件 =================
   function handleHashChange() {
     const h = location.hash || '#/';
-    if (h === '#/' || h === '#' || h === '') {
-      if ($('home').hidden) goHome(true);
-      return;
-    }
+    if (h === '#/' || h === '#' || h === '') { switchTab('explore', true); return; }
+    if (h === '#/atlas') { switchTab('atlas', true); return; }
+    if (h === '#/compare') { switchTab('compare', true); return; }
     const qm = h.match(/^#\/quiz\/([^/?]+)/);
     if (qm) {
       const tid = decodeURIComponent(qm[1]);
@@ -1773,20 +1812,25 @@
     }
     const rm = h.match(/^#\/result\/([^/?]+)\/([^/?]+)/);
     if (rm) {
-      const tid = decodeURIComponent(rm[1]);
-      const rk = decodeURIComponent(rm[2]);
+      const tid = decodeURIComponent(rm[1]); const rk = decodeURIComponent(rm[2]);
       if (!lastResult || lastResult.testId !== tid || lastResult.resultKey !== rk) {
-        goHome(true);
-        openRecord(tid, rk);
+        goHome(true); openRecord(tid, rk);
       }
     }
   }
 
   function bindEvents() {
-    $('brandLink').addEventListener('click', e => {
-      e.preventDefault();
-      goHome();
+    $('brandLink').addEventListener('click', e => { e.preventDefault(); switchTab('explore'); });
+    document.querySelectorAll('.app-tab').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
+
+    $('heroVisualBtn').addEventListener('click', () => {
+      const id = testMeta('oriental_realm') ? 'oriental_realm' : 'aesthetic';
+      if (isLocked(id)) openPreview(id); else startTest(id);
+    });
+    $('heroAtlasBtn').addEventListener('click', () => switchTab('atlas'));
+
     $('genderBtn').addEventListener('click', () => {
       askGender(() => {
         renderHome();
@@ -1794,24 +1838,13 @@
       }, false);
     });
     $('headerPayBtn').addEventListener('click', () => {
-      if (COL.paid) {
-        showToast('您已解锁全部 33 套测试与 280 幅图鉴！');
-      } else {
-        renderPayModal(null);
-      }
+      if (COL.paid) showToast(`您已解锁全部 ${CATALOG.tests.length} 套测试与全部工笔图鉴！`);
+      else renderPayModal(null);
     });
 
     const si = $('searchInput');
-    si.addEventListener('input', () => {
-      curSearch = si.value.trim();
-      renderHome();
-    });
-    $('searchClear').addEventListener('click', () => {
-      si.value = '';
-      curSearch = '';
-      renderHome();
-      si.focus();
-    });
+    si.addEventListener('input', () => { curSearch = si.value.trim(); renderHome(); });
+    $('searchClear').addEventListener('click', () => { si.value = ''; curSearch = ''; renderHome(); si.focus(); });
     $('randomBtn').addEventListener('click', randomTest);
 
     $('prevbtn').addEventListener('click', quizPrev);
@@ -1823,23 +1856,20 @@
     });
 
     $('savebtn').addEventListener('click', saveCard);
+    $('xhsCopyBtn').addEventListener('click', copyXiaohongshuText);
     $('saveCloseBtn').addEventListener('click', () => { $('savebox').hidden = true; });
 
     $('payCloseX').addEventListener('click', closePay);
     $('payLaterBtn').addEventListener('click', closePay);
     $('submitCodeBtn').addEventListener('click', () => handleSubmitCode());
-    $('unlockcode').addEventListener('keydown', e => {
-      if (e.key === 'Enter') handleSubmitCode();
-    });
+    $('unlockcode').addEventListener('keydown', e => { if (e.key === 'Enter') handleSubmitCode(); });
 
-    // 点击遮罩关闭弹窗
     $('modal').addEventListener('click', e => { if (e.target === $('modal')) closeModal(); });
     $('paymodal').addEventListener('click', e => { if (e.target === $('paymodal')) closePay(); });
     $('privmodal').addEventListener('click', e => {
       if (e.target === $('privmodal') && !genderRequired && !pendingSave) closePriv();
     });
 
-    // Escape 键关闭弹窗
     document.addEventListener('keydown', e => {
       if (e.key !== 'Escape') return;
       if (!$('modal').hidden) closeModal();
@@ -1851,15 +1881,14 @@
     window.addEventListener('hashchange', handleHashChange);
   }
 
-  // ================= 启动入口 =================
   async function boot() {
     loadStorage();
     bindEvents();
 
     try {
       const [catData, atlasData] = await Promise.all([
-        fetchJSON('data/catalog.json?v=20261224'),
-        fetchJSON('data/atlas.json?v=20261224')
+        fetchJSON('data/catalog.json?v=20261224c'),
+        fetchJSON('data/atlas.json?v=20261224c')
       ]);
       CATALOG = catData;
       ATLAS = atlasData;
@@ -1868,7 +1897,6 @@
       return;
     }
 
-    // 清理旧数据中已下线测试的 freeId
     if (COL.freeId && !CATALOG.tests.some(t => t.id === COL.freeId)) {
       COL.freeId = null;
       saveCol();
@@ -1876,16 +1904,13 @@
 
     renderHome();
 
-    // 支持 URL 一键解锁参数 ?code=SH26-XXXX-XXXX
     const params = new URLSearchParams(location.search);
     const urlCode = params.get('code') || params.get('unlock');
     if (urlCode && !COL.paid) {
       renderPayModal(null);
       $('unlockcode').value = urlCode.trim().toUpperCase();
       await handleSubmitCode(urlCode);
-      // 清除地址栏里的解锁码参数避免误分享
-      const cleanUrl = location.pathname + (location.hash || '#/');
-      history.replaceState(null, '', cleanUrl);
+      history.replaceState(null, '', location.pathname + (location.hash || '#/'));
     }
 
     handleHashChange();
