@@ -5,7 +5,7 @@
   "routes": [
     {
       "src": "/api/(.*)",
-      "dest": "https://WORKER_HOST/api/$1",
+      "dest": "https://shanhai-claim.tynriccarter.workers.dev/api/$1",
       "transforms": [
         {
           "type": "request.headers",
@@ -18,7 +18,7 @@
     },
     {
       "src": "/pay/go",
-      "dest": "https://WORKER_HOST/pay/go",
+      "dest": "https://shanhai-claim.tynriccarter.workers.dev/pay/go",
       "transforms": [
         {
           "type": "request.headers",
