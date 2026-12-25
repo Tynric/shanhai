@@ -63,12 +63,8 @@ export async function verifyPassword(password, stored) {
   return diff === 0;
 }
 
-export function signMbd(params, appKey) {
-  const entries = Object.entries(params)
-    .filter(([, value]) => value !== undefined && value !== null && String(value) !== '')
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const stringA = entries.map(([key, value]) => `${key}=${value}`).join('&');
-  return md5Hex(`${stringA}&key=${appKey}`);
+export function signAfdian(token, userId, paramsJson, ts) {
+  return md5Hex(`${token}params${paramsJson}ts${ts}user_id${userId}`);
 }
 
 export { CODE_SALT };

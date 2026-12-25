@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { handleRequest } from '../worker/src/handler.mjs';
 import { createD1 } from './d1-sqlite.mjs';
-import { createMockMbd } from './mock-mbd.mjs';
+import { createMockAfdian } from './mock-afdian.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SITE = path.join(ROOT, 'site');
@@ -47,18 +47,31 @@ export function startLocalServer(options = {}) {
   fs.mkdirSync(path.dirname(sqlitePath), { recursive: true });
   const sqlite = new DatabaseSync(sqlitePath);
   sqlite.exec(fs.readFileSync(path.join(ROOT, 'worker/schema.sql'), 'utf8'));
+  try {
+    sqlite.exec('ALTER TABLE orders ADD COLUMN afdian_out_trade_no TEXT');
+  } catch {
+    // Existing local databases already have the column.
+  }
 
-  const mockEnabled = options.mock ?? process.env.MBD_MOCK === '1';
-  const appId = options.appId ?? process.env.MBD_APP_ID ?? (mockEnabled ? 'mock-app' : '');
-  const appKey = options.appKey ?? process.env.MBD_APP_KEY ?? (mockEnabled ? 'mock-key' : '');
-  const mock = mockEnabled ? createMockMbd(appId || 'mock-app', appKey || 'mock-key') : null;
+  const mockEnabled = options.mock ?? process.env.AFDIAN_MOCK === '1';
+  const userId = options.userId ?? process.env.AFDIAN_USER_ID ?? (mockEnabled ? 'mock-user' : '');
+  const token = options.token ?? process.env.AFDIAN_TOKEN ?? (mockEnabled ? 'mock-token' : '');
+  const planId = options.planId ?? process.env.AFDIAN_PLAN_ID ?? (mockEnabled ? 'mock-plan' : '');
+  const checkoutUrl = options.checkoutUrl ?? process.env.AFDIAN_CHECKOUT_URL ?? (
+    mockEnabled
+      ? `http://127.0.0.1:${port}/mock-afdian/checkout?product_type=1&plan_id=${encodeURIComponent(planId || 'mock-plan')}&sku=%5B%7B%22sku_id%22%3A%22mock-sku%22%2C%22count%22%3A1%7D%5D`
+      : ''
+  );
+  const mock = mockEnabled ? createMockAfdian(userId || 'mock-user', token || 'mock-token', planId || 'mock-plan') : null;
 
   const env = {
     DB: createD1(sqlite),
-    MBD_APP_ID: appId,
-    MBD_APP_KEY: appKey,
-    MBD_API_BASE: options.apiBase || process.env.MBD_API_BASE || (mockEnabled ? `http://127.0.0.1:${port}/mock-mbd` : ''),
-    MBD_MOCK: mockEnabled ? '1' : '',
+    AFDIAN_USER_ID: userId,
+    AFDIAN_TOKEN: token,
+    AFDIAN_PLAN_ID: planId,
+    AFDIAN_CHECKOUT_URL: checkoutUrl,
+    AFDIAN_API_BASE: options.apiBase || process.env.AFDIAN_API_BASE || (mockEnabled ? `http://127.0.0.1:${port}/mock-afdian` : ''),
+    AFDIAN_MOCK: mockEnabled ? '1' : '',
     SITE_ORIGIN: options.siteOrigin || process.env.SITE_ORIGIN || `http://127.0.0.1:${port}`,
     PUBLIC_BASE_URL: options.publicBase || process.env.PUBLIC_BASE_URL || `http://127.0.0.1:${port}`,
     PRODUCT_AMOUNT_FEN: String(options.amountFen || process.env.PRODUCT_AMOUNT_FEN || 99),
@@ -72,7 +85,7 @@ export function startLocalServer(options = {}) {
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', `http://127.0.0.1:${port}`);
-      if (mock && url.pathname.startsWith('/mock-mbd')) {
+      if (mock && url.pathname.startsWith('/mock-afdian')) {
         const request = await toFetchRequest(req, url);
         const response = await mock.handle(request);
         await writeFetchResponse(res, response);

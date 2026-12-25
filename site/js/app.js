@@ -2097,6 +2097,10 @@
       notice.textContent = '请先登录或注册';
       return;
     }
+    if (!ACCOUNT.payConfigured) {
+      notice.textContent = '支付暂未开放';
+      return;
+    }
     notice.textContent = '正在下单…';
     try {
       const { res, data } = await api('/api/orders', {
@@ -2130,6 +2134,7 @@
       try {
         await refreshAccount();
         if (ACCOUNT.unlocked) {
+          try { sessionStorage.removeItem('shanhai-pending-order'); } catch {}
           closePay();
           renderHome();
           showToast('已解锁');
@@ -2137,6 +2142,7 @@
         }
         const { data } = await api(`/api/orders/status?out_trade_no=${encodeURIComponent(outTradeNo)}`, { method: 'GET' });
         if (data && data.unlocked) {
+          try { sessionStorage.removeItem('shanhai-pending-order'); } catch {}
           await refreshAccount();
           closePay();
           renderHome();
@@ -2184,17 +2190,22 @@
 
     const params = new URLSearchParams(location.search);
     const urlCode = params.get('code') || params.get('unlock');
-    if (params.get('paid') === '1') {
+    let pending = '';
+    try { pending = sessionStorage.getItem('shanhai-pending-order') || ''; } catch {}
+    if (params.get('paid') === '1' || pending) {
       await refreshAccount();
       renderHome();
-      let pending = '';
-      try { pending = sessionStorage.getItem('shanhai-pending-order') || ''; } catch {}
-      if (ACCOUNT.unlocked) showToast('已解锁');
-      else {
-        renderPayModal(null);
-        if (pending) pollOrder(pending);
+      if (ACCOUNT.unlocked) {
+        try { sessionStorage.removeItem('shanhai-pending-order'); } catch {}
+        showToast('已解锁');
       }
-      history.replaceState(null, '', location.pathname + (location.hash || '#/'));
+      else if (pending) {
+        renderPayModal(null);
+        pollOrder(pending);
+      }
+      if (params.get('paid') === '1') {
+        history.replaceState(null, '', location.pathname + (location.hash || '#/'));
+      }
     } else if (urlCode && !COL.paid) {
       renderPayModal(null);
       $('unlockcode').value = urlCode.trim().toUpperCase();

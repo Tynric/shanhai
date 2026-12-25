@@ -6,10 +6,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { startLocalServer } from '../server/local.mjs';
 import { md5Hex } from '../worker/src/md5.mjs';
-import { signMbd } from '../worker/src/crypto.mjs';
+import { signAfdian } from '../worker/src/crypto.mjs';
 
 const SALT = 'shanhai-atlas-v2-2026';
 const TEST_CODE = 'SH26-TEST-CODE';
+const MOCK_PLAN = 'mock-plan';
 
 function hashCode(raw) {
   const norm = String(raw).toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -43,6 +44,31 @@ async function api(base, jar, pathname, options = {}) {
   return { res, data };
 }
 
+async function seedAfdian(base, payload) {
+  return fetch(base + '/mock-afdian/seed', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+}
+
+function webhookBody(outTradeNo, extra = {}) {
+  return {
+    ec: 200,
+    em: 'ok',
+    data: {
+      type: 'order',
+      order: {
+        out_trade_no: outTradeNo,
+        custom_order_id: extra.custom_order_id || 'forged-custom-id',
+        plan_id: extra.plan_id || MOCK_PLAN,
+        total_amount: extra.total_amount || '0.99',
+        status: extra.status != null ? extra.status : 2
+      }
+    }
+  };
+}
+
 let server;
 let base;
 let tmpDir;
@@ -53,8 +79,9 @@ before(async () => {
     port: 4188,
     sqlitePath: path.join(tmpDir, 'test.sqlite'),
     mock: true,
-    appId: 'mock-app',
-    appKey: 'mock-key'
+    userId: 'mock-user',
+    token: 'mock-token',
+    planId: MOCK_PLAN
   });
   base = `http://127.0.0.1:${server.port}`;
   server.sqlite.prepare('INSERT OR IGNORE INTO codes (code_hash) VALUES (?)').run(hashCode(TEST_CODE));
@@ -64,10 +91,10 @@ after(async () => {
   if (server) await server.close();
 });
 
-test('md5 and mbd sign match documented example shape', () => {
+test('md5 and afdian sign match documented example', () => {
   assert.equal(md5Hex('abc'), '900150983cd24fb0d6963f7d28e17f72');
-  const sign = signMbd({ app_id: '12345', amount_total: 1, out_trade_no: '123123123123' }, 'xxxxxxxxx');
-  assert.equal(sign, md5Hex('amount_total=1&app_id=12345&out_trade_no=123123123123&key=xxxxxxxxx'));
+  const sign = signAfdian('123', 'abc', '{"a":333}', 1624339905);
+  assert.equal(sign, 'a4acc28b81598b7e5d84ebdc3e91710c');
 });
 
 test('register and login keep a session', async () => {
@@ -93,6 +120,29 @@ test('register and login keep a session', async () => {
   assert.equal(me2.data.loggedIn, true);
 });
 
+test('alipay and wechat both return the same afdian checkout with custom_order_id', async () => {
+  const jar = cookieJar();
+  await api(base, jar, '/api/register', {
+    method: 'POST',
+    body: JSON.stringify({ username: `url${Date.now()}`, password: 'password1' })
+  });
+  const ali = await api(base, jar, '/api/orders', {
+    method: 'POST',
+    body: JSON.stringify({ payway: 'alipay' })
+  });
+  const wx = await api(base, jar, '/api/orders', {
+    method: 'POST',
+    body: JSON.stringify({ payway: 'wechat' })
+  });
+  assert.equal(ali.data.ok, true);
+  assert.equal(wx.data.ok, true);
+  assert.match(ali.data.url, /custom_order_id=/);
+  assert.match(wx.data.url, /custom_order_id=/);
+  assert.equal(new URL(ali.data.url).searchParams.get('custom_order_id'), ali.data.out_trade_no);
+  assert.equal(new URL(wx.data.url).searchParams.get('custom_order_id'), wx.data.out_trade_no);
+  assert.equal(new URL(ali.data.url).origin + new URL(ali.data.url).pathname, new URL(wx.data.url).origin + new URL(wx.data.url).pathname);
+});
+
 test('paid webhook unlocks the bound account after order query', async () => {
   const jar = cookieJar();
   const username = `pay${Date.now()}`;
@@ -106,19 +156,19 @@ test('paid webhook unlocks the bound account after order query', async () => {
   });
   assert.equal(order.data.ok, true);
   const out = order.data.out_trade_no;
-  await fetch(base + '/mock-mbd/seed', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ out_trade_no: out, amount: 99, state: 1 })
+  const afdianNo = `AFD${Date.now()}`;
+  await seedAfdian(base, {
+    out_trade_no: afdianNo,
+    custom_order_id: out,
+    total_amount: '0.99',
+    status: 2,
+    plan_id: MOCK_PLAN
   });
-  const hook = await api(base, null, '/api/mbd/webhook', {
+  const hook = await api(base, null, '/api/afdian/webhook', {
     method: 'POST',
-    body: JSON.stringify({
-      type: 'charge_succeeded',
-      data: { out_trade_no: out, amount: 99, payway: 2 }
-    })
+    body: JSON.stringify(webhookBody(afdianNo, { custom_order_id: 'webhook-should-be-ignored' }))
   });
-  assert.equal(hook.data.unlocked, true);
+  assert.equal(hook.data.ec, 200);
   const me = await api(base, jar, '/api/me');
   assert.equal(me.data.unlocked, true);
 });
@@ -129,16 +179,69 @@ test('forged webhook cannot unlock when order query fails', async () => {
     method: 'POST',
     body: JSON.stringify({ username: `forge${Date.now()}`, password: 'password1' })
   });
-  const hook = await api(base, null, '/api/mbd/webhook', {
+  const hook = await api(base, null, '/api/afdian/webhook', {
     method: 'POST',
-    body: JSON.stringify({
-      type: 'charge_succeeded',
-      data: { out_trade_no: 'FAKEORDER999', amount: 99, payway: 2 }
-    })
+    body: JSON.stringify(webhookBody('FAKEORDER999'))
   });
-  assert.equal(hook.data.unlocked, false);
+  assert.equal(hook.data.ec, 200);
   const me = await api(base, jar, '/api/me');
   assert.equal(me.data.unlocked, false);
+});
+
+test('unpaid queried order cannot unlock', async () => {
+  const jar = cookieJar();
+  await api(base, jar, '/api/register', {
+    method: 'POST',
+    body: JSON.stringify({ username: `unpaid${Date.now()}`, password: 'password1' })
+  });
+  const order = await api(base, jar, '/api/orders', {
+    method: 'POST',
+    body: JSON.stringify({ payway: 'alipay' })
+  });
+  const afdianNo = `UNPAID${Date.now()}`;
+  await seedAfdian(base, {
+    out_trade_no: afdianNo,
+    custom_order_id: order.data.out_trade_no,
+    total_amount: '0.99',
+    status: 1,
+    plan_id: MOCK_PLAN
+  });
+  const hook = await api(base, null, '/api/afdian/webhook', {
+    method: 'POST',
+    body: JSON.stringify(webhookBody(afdianNo, { custom_order_id: order.data.out_trade_no }))
+  });
+  assert.equal(hook.data.ec, 200);
+  const me = await api(base, jar, '/api/me');
+  assert.equal(me.data.unlocked, false);
+});
+
+test('missing custom_order_id in query result cannot unlock', async () => {
+  const jar = cookieJar();
+  await api(base, jar, '/api/register', {
+    method: 'POST',
+    body: JSON.stringify({ username: `nocustom${Date.now()}`, password: 'password1' })
+  });
+  const order = await api(base, jar, '/api/orders', {
+    method: 'POST',
+    body: JSON.stringify({ payway: 'wechat' })
+  });
+  const afdianNo = `NOCUSTOM${Date.now()}`;
+  await seedAfdian(base, {
+    out_trade_no: afdianNo,
+    omit_custom_order_id: true,
+    total_amount: '0.99',
+    status: 2,
+    plan_id: MOCK_PLAN
+  });
+  const hook = await api(base, null, '/api/afdian/webhook', {
+    method: 'POST',
+    body: JSON.stringify(webhookBody(afdianNo, { custom_order_id: order.data.out_trade_no }))
+  });
+  assert.equal(hook.data.ec, 200);
+  const me = await api(base, jar, '/api/me');
+  assert.equal(me.data.unlocked, false);
+  const status = await api(base, jar, `/api/orders/status?out_trade_no=${encodeURIComponent(order.data.out_trade_no)}`);
+  assert.equal(status.data.unlocked, false);
 });
 
 test('wrong amount cannot unlock', async () => {
@@ -151,20 +254,46 @@ test('wrong amount cannot unlock', async () => {
     method: 'POST',
     body: JSON.stringify({ payway: 'wechat' })
   });
-  const out = order.data.out_trade_no;
-  await fetch(base + '/mock-mbd/seed', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ out_trade_no: out, amount: 1, state: 1 })
+  const afdianNo = `AMT${Date.now()}`;
+  await seedAfdian(base, {
+    out_trade_no: afdianNo,
+    custom_order_id: order.data.out_trade_no,
+    total_amount: '0.01',
+    status: 2,
+    plan_id: MOCK_PLAN
   });
-  const hook = await api(base, null, '/api/mbd/webhook', {
+  const hook = await api(base, null, '/api/afdian/webhook', {
     method: 'POST',
-    body: JSON.stringify({
-      type: 'charge_succeeded',
-      data: { out_trade_no: out, amount: 99, payway: 1 }
-    })
+    body: JSON.stringify(webhookBody(afdianNo, { custom_order_id: order.data.out_trade_no, total_amount: '0.99' }))
   });
-  assert.equal(hook.data.unlocked, false);
+  assert.equal(hook.data.ec, 200);
+  const me = await api(base, jar, '/api/me');
+  assert.equal(me.data.unlocked, false);
+});
+
+test('wrong plan cannot unlock', async () => {
+  const jar = cookieJar();
+  await api(base, jar, '/api/register', {
+    method: 'POST',
+    body: JSON.stringify({ username: `plan${Date.now()}`, password: 'password1' })
+  });
+  const order = await api(base, jar, '/api/orders', {
+    method: 'POST',
+    body: JSON.stringify({ payway: 'alipay' })
+  });
+  const afdianNo = `PLAN${Date.now()}`;
+  await seedAfdian(base, {
+    out_trade_no: afdianNo,
+    custom_order_id: order.data.out_trade_no,
+    total_amount: '0.99',
+    status: 2,
+    plan_id: 'other-plan'
+  });
+  const hook = await api(base, null, '/api/afdian/webhook', {
+    method: 'POST',
+    body: JSON.stringify(webhookBody(afdianNo, { custom_order_id: order.data.out_trade_no, plan_id: MOCK_PLAN }))
+  });
+  assert.equal(hook.data.ec, 200);
   const me = await api(base, jar, '/api/me');
   assert.equal(me.data.unlocked, false);
 });
@@ -180,24 +309,31 @@ test('duplicate webhook does not process twice', async () => {
     body: JSON.stringify({ payway: 'alipay' })
   });
   const out = order.data.out_trade_no;
-  await fetch(base + '/mock-mbd/seed', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ out_trade_no: out, amount: 99, state: 1 })
+  const afdianNo = `DUP${Date.now()}`;
+  await seedAfdian(base, {
+    out_trade_no: afdianNo,
+    custom_order_id: out,
+    total_amount: '0.99',
+    status: 2,
+    plan_id: MOCK_PLAN
   });
-  const first = await api(base, null, '/api/mbd/webhook', {
+  const first = await api(base, null, '/api/afdian/webhook', {
     method: 'POST',
-    body: JSON.stringify({ type: 'charge_succeeded', data: { out_trade_no: out, amount: 99 } })
+    body: JSON.stringify(webhookBody(afdianNo))
   });
   const paidAt = server.sqlite.prepare('SELECT paid_at FROM orders WHERE out_trade_no = ?').get(out).paid_at;
-  const second = await api(base, null, '/api/mbd/webhook', {
+  const second = await api(base, null, '/api/afdian/webhook', {
     method: 'POST',
-    body: JSON.stringify({ type: 'charge_succeeded', data: { out_trade_no: out, amount: 99 } })
+    body: JSON.stringify(webhookBody(afdianNo))
   });
   const paidAt2 = server.sqlite.prepare('SELECT paid_at FROM orders WHERE out_trade_no = ?').get(out).paid_at;
-  assert.equal(first.data.duplicate, false);
-  assert.equal(second.data.duplicate, true);
+  assert.equal(first.data.ec, 200);
+  assert.equal(second.data.ec, 200);
   assert.equal(paidAt, paidAt2);
+  const unlocked = server.sqlite.prepare('SELECT unlocked FROM users WHERE username = ?').get(
+    server.sqlite.prepare('SELECT username FROM users ORDER BY created_at DESC').get().username
+  );
+  assert.equal(unlocked.unlocked, 1);
 });
 
 test('unpaid account stays locked', async () => {
@@ -221,14 +357,17 @@ test('relogin restores unlock', async () => {
     method: 'POST',
     body: JSON.stringify({ payway: 'alipay' })
   });
-  await fetch(base + '/mock-mbd/seed', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ out_trade_no: order.data.out_trade_no, amount: 99, state: 1 })
+  const afdianNo = `RE${Date.now()}`;
+  await seedAfdian(base, {
+    out_trade_no: afdianNo,
+    custom_order_id: order.data.out_trade_no,
+    total_amount: '0.99',
+    status: 2,
+    plan_id: MOCK_PLAN
   });
-  await api(base, null, '/api/mbd/webhook', {
+  await api(base, null, '/api/afdian/webhook', {
     method: 'POST',
-    body: JSON.stringify({ type: 'charge_succeeded', data: { out_trade_no: order.data.out_trade_no, amount: 99 } })
+    body: JSON.stringify(webhookBody(afdianNo))
   });
   await api(base, jar, '/api/logout', { method: 'POST', body: '{}' });
   const jar2 = cookieJar();
@@ -299,13 +438,15 @@ test('fake code is rejected', async () => {
   assert.equal(short.res.status, 400);
 });
 
-test('missing mbd keys returns a clear pay error', async () => {
+test('missing afdian keys returns a clear pay error', async () => {
   const bare = await startLocalServer({
     port: 4189,
     sqlitePath: path.join(tmpDir, 'bare.sqlite'),
     mock: false,
-    appId: '',
-    appKey: ''
+    userId: '',
+    token: '',
+    planId: '',
+    checkoutUrl: ''
   });
   try {
     const jar = cookieJar();
@@ -320,6 +461,8 @@ test('missing mbd keys returns a clear pay error', async () => {
     });
     assert.equal(order.res.status, 503);
     assert.equal(order.data.message, '支付暂未开放');
+    const me = await api(bareBase, jar, '/api/me');
+    assert.equal(me.data.payConfigured, false);
   } finally {
     await bare.close();
   }
@@ -353,7 +496,7 @@ test('malformed cookie is treated as logged out', async () => {
   assert.equal(data.loggedIn, false);
 });
 
-test('returning payment status rechecks and unlocks', async () => {
+test('returning payment status rechecks recent orders by custom_order_id', async () => {
   const jar = cookieJar();
   await api(base, jar, '/api/register', {
     method: 'POST',
@@ -363,11 +506,13 @@ test('returning payment status rechecks and unlocks', async () => {
     method: 'POST',
     body: JSON.stringify({ payway: 'alipay' })
   });
-  assert.match(order.data.url, /^\/pay\/go\?/);
-  await fetch(base + '/mock-mbd/seed', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ out_trade_no: order.data.out_trade_no, amount: 99, state: 1 })
+  assert.match(order.data.url, /custom_order_id=/);
+  await seedAfdian(base, {
+    out_trade_no: `RET${Date.now()}`,
+    custom_order_id: order.data.out_trade_no,
+    total_amount: '0.99',
+    status: 2,
+    plan_id: MOCK_PLAN
   });
   const status = await api(base, jar, `/api/orders/status?out_trade_no=${encodeURIComponent(order.data.out_trade_no)}`);
   assert.equal(status.data.unlocked, true);
@@ -380,8 +525,9 @@ test('login rate limit works', async () => {
     port: 4193,
     sqlitePath: path.join(tmpDir, 'limit.sqlite'),
     mock: true,
-    appId: 'mock-app',
-    appKey: 'mock-key',
+    userId: 'mock-user',
+    token: 'mock-token',
+    planId: MOCK_PLAN,
     rateLimits: { RATE_LIMIT_LOGIN_ACCOUNT: 2, RATE_LIMIT_LOGIN_IP: 50 }
   });
   try {
@@ -427,8 +573,9 @@ test('without a trusted IP, one account lockout does not block another user', as
     port: 4195,
     sqlitePath: path.join(tmpDir, 'noip.sqlite'),
     mock: true,
-    appId: 'mock-app',
-    appKey: 'mock-key',
+    userId: 'mock-user',
+    token: 'mock-token',
+    planId: MOCK_PLAN,
     trustLocalIp: false,
     rateLimits: { RATE_LIMIT_LOGIN_IP: 3, RATE_LIMIT_LOGIN_ACCOUNT: 50 }
   });
@@ -466,8 +613,9 @@ test('forged forwarding headers do not move the request into a different bucket'
     port: 4196,
     sqlitePath: path.join(tmpDir, 'forgeip.sqlite'),
     mock: true,
-    appId: 'mock-app',
-    appKey: 'mock-key',
+    userId: 'mock-user',
+    token: 'mock-token',
+    planId: MOCK_PLAN,
     originSecret: 'test-origin-secret',
     rateLimits: { RATE_LIMIT_LOGIN_IP: 2, RATE_LIMIT_LOGIN_ACCOUNT: 50 }
   });
@@ -515,8 +663,9 @@ test('forged X-Forwarded-For does not create a separate IP bucket', async () => 
     port: 4194,
     sqlitePath: path.join(tmpDir, 'ip.sqlite'),
     mock: true,
-    appId: 'mock-app',
-    appKey: 'mock-key',
+    userId: 'mock-user',
+    token: 'mock-token',
+    planId: MOCK_PLAN,
     rateLimits: { RATE_LIMIT_LOGIN_IP: 2, RATE_LIMIT_LOGIN_ACCOUNT: 50 }
   });
   try {
@@ -613,4 +762,12 @@ test('existing 1000 hashes can be imported', async () => {
   for (const hash of hashes) insert.run(hash);
   const count = server.sqlite.prepare('SELECT COUNT(*) AS n FROM codes').get().n;
   assert.ok(count >= 1000);
+});
+
+test('old mbd webhook is no longer a payment path', async () => {
+  const hook = await api(base, null, '/api/mbd/webhook', {
+    method: 'POST',
+    body: JSON.stringify({ type: 'charge_succeeded', data: { out_trade_no: 'x' } })
+  });
+  assert.equal(hook.res.status, 404);
 });

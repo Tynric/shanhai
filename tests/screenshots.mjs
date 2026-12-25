@@ -14,8 +14,9 @@ const server = await startLocalServer({
   port,
   sqlitePath: path.join(tmpDir, 'shot.sqlite'),
   mock: true,
-  appId: 'mock-app',
-  appKey: 'mock-key'
+  userId: 'mock-user',
+  token: 'mock-token',
+  planId: 'mock-plan'
 });
 
 const chrome = spawn('google-chrome', [

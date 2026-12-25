@@ -3,7 +3,7 @@ import {
   verifyPassword,
   randomHex,
   newOrderId,
-  signMbd,
+  signAfdian,
   hashCode,
   normalizeCode
 } from './crypto.mjs';
@@ -18,12 +18,17 @@ import {
 
 const PRODUCT_AMOUNT_FEN = 99;
 const QUERY_MIN_INTERVAL_MS = 5000;
+const RECENT_ORDER_PAGES = 3;
 
 function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
     status,
     headers: { 'Content-Type': 'application/json; charset=utf-8', ...headers }
   });
+}
+
+function afdianAck(em = '') {
+  return json({ ec: 200, em });
 }
 
 function corsHeaders(request, env) {
@@ -53,13 +58,24 @@ async function readJson(request) {
   }
 }
 
-function mbdConfigured(env) {
-  return Boolean(env.MBD_APP_ID && env.MBD_APP_KEY);
+function afdianConfigured(env) {
+  return Boolean(
+    env.AFDIAN_USER_ID
+    && env.AFDIAN_TOKEN
+    && env.AFDIAN_PLAN_ID
+    && env.AFDIAN_CHECKOUT_URL
+  );
 }
 
 function expectedAmount(env) {
   const n = Number(env.PRODUCT_AMOUNT_FEN || PRODUCT_AMOUNT_FEN);
   return Number.isFinite(n) ? n : PRODUCT_AMOUNT_FEN;
+}
+
+function amountToFen(totalAmount) {
+  const n = Number(totalAmount);
+  if (!Number.isFinite(n)) return NaN;
+  return Math.round(n * 100);
 }
 
 function safeEqual(a, b) {
@@ -174,14 +190,35 @@ async function findUserByUsername(env, username) {
   return env.DB.prepare('SELECT * FROM users WHERE lower(username) = ?').bind(username).first();
 }
 
-async function mbdPost(env, path, params) {
-  const payload = { ...params, app_id: env.MBD_APP_ID };
-  payload.sign = signMbd(payload, env.MBD_APP_KEY);
-  const base = (env.MBD_API_BASE || 'https://newapi.mbd.pub').replace(/\/$/, '');
-  const res = await fetch(`${base}${path}`, {
+const schemaReady = new WeakSet();
+
+async function ensureSchema(env) {
+  if (!env.DB || schemaReady.has(env.DB)) return;
+  try {
+    await env.DB.prepare('ALTER TABLE orders ADD COLUMN afdian_out_trade_no TEXT').run();
+  } catch {
+    // Column already exists on upgraded databases.
+  }
+  try {
+    await env.DB.prepare(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_afdian_trade ON orders(afdian_out_trade_no)'
+    ).run();
+  } catch {
+    // Index may already exist.
+  }
+  schemaReady.add(env.DB);
+}
+
+async function afdianQuery(env, paramsObj) {
+  const params = JSON.stringify(paramsObj);
+  const ts = Math.floor(Date.now() / 1000);
+  const userId = env.AFDIAN_USER_ID;
+  const sign = signAfdian(env.AFDIAN_TOKEN, userId, params, ts);
+  const base = (env.AFDIAN_API_BASE || 'https://afdian.com').replace(/\/$/, '');
+  const res = await fetch(`${base}/api/open/query-order`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
+    body: JSON.stringify({ user_id: userId, params, ts, sign })
   });
   if (!res.ok) {
     const err = new Error('search_unreachable');
@@ -197,51 +234,107 @@ async function mbdPost(env, path, params) {
   }
 }
 
-function paidState(state) {
-  const n = Number(state);
-  return n === 1 || n === 2;
+function queriedCustomOrderId(order) {
+  if (!order || !Object.prototype.hasOwnProperty.call(order, 'custom_order_id')) return '';
+  return String(order.custom_order_id || '').trim();
 }
 
-async function verifyPaidOrder(env, outTradeNo) {
-  let queried;
+function verifyQueriedOrder(env, queried) {
+  if (!queried) return { ok: false, temporary: false, reason: '找不到该订单' };
+  if (Number(queried.status) !== 2) {
+    return { ok: false, temporary: false, reason: '订单尚未支付', queried };
+  }
+  if (amountToFen(queried.total_amount) !== expectedAmount(env)) {
+    return { ok: false, temporary: false, reason: '订单金额不符', queried };
+  }
+  if (String(queried.plan_id || '') !== String(env.AFDIAN_PLAN_ID || '')) {
+    return { ok: false, temporary: false, reason: '订单方案不符', queried };
+  }
+  const customOrderId = queriedCustomOrderId(queried);
+  if (!customOrderId) {
+    return { ok: false, temporary: false, reason: '查单结果缺少 custom_order_id', queried };
+  }
+  return { ok: true, queried, customOrderId };
+}
+
+async function queryAfdianByTradeNo(env, afdianTradeNo) {
+  let result;
   try {
-    queried = await mbdPost(env, '/release/main/search_order', { out_trade_no: outTradeNo });
-  } catch (err) {
+    result = await afdianQuery(env, { out_trade_no: afdianTradeNo });
+  } catch {
     return { ok: false, temporary: true, reason: '订单查询暂时不可用' };
   }
-  if (!queried || queried.error) {
-    return { ok: false, temporary: false, reason: queried && queried.error ? String(queried.error) : '找不到该订单' };
+  if (!result || Number(result.ec) !== 200) {
+    return { ok: false, temporary: true, reason: '订单查询暂时不可用' };
   }
-  const amount = Number(queried.amount);
-  if (!paidState(queried.state)) return { ok: false, temporary: false, reason: '订单尚未支付', queried };
-  if (amount !== expectedAmount(env)) return { ok: false, temporary: false, reason: '订单金额不符', queried };
-  if (queried.refund_state != null && Number(queried.refund_state) !== 0) {
-    return { ok: false, temporary: false, reason: '订单已退款', queried };
-  }
-  return { ok: true, queried };
+  const list = result.data && Array.isArray(result.data.list) ? result.data.list : [];
+  const queried = list.find(item => String(item.out_trade_no) === String(afdianTradeNo)) || list[0] || null;
+  if (!queried) return { ok: false, temporary: false, reason: '找不到该订单' };
+  return verifyQueriedOrder(env, queried);
 }
 
-async function unlockPaidOrder(env, outTradeNo) {
-  const order = await env.DB.prepare('SELECT * FROM orders WHERE out_trade_no = ?').bind(outTradeNo).first();
+async function findAfdianOrderByCustomId(env, customOrderId) {
+  for (let page = 1; page <= RECENT_ORDER_PAGES; page++) {
+    let result;
+    try {
+      result = await afdianQuery(env, { page, per_page: 50 });
+    } catch {
+      return { ok: false, temporary: true, reason: '订单查询暂时不可用' };
+    }
+    if (!result || Number(result.ec) !== 200) {
+      return { ok: false, temporary: true, reason: '订单查询暂时不可用' };
+    }
+    const list = result.data && Array.isArray(result.data.list) ? result.data.list : [];
+    const match = list.find(item => queriedCustomOrderId(item) === customOrderId);
+    if (match) return verifyQueriedOrder(env, match);
+    const totalPage = Number(result.data && result.data.total_page) || 1;
+    if (page >= totalPage || list.length === 0) break;
+  }
+  return { ok: false, temporary: false, reason: '找不到该订单' };
+}
+
+async function unlockVerifiedOrder(env, verified) {
+  if (!verified.ok) return verified;
+  const customOrderId = verified.customOrderId;
+  const afdianTradeNo = String(verified.queried.out_trade_no || '');
+  const order = await env.DB.prepare('SELECT * FROM orders WHERE out_trade_no = ?').bind(customOrderId).first();
   if (!order) return { ok: false, temporary: false, reason: '本站没有这笔订单' };
   if (order.status === 'paid') {
     return { ok: true, duplicate: true, userId: order.user_id };
   }
-  const verified = await verifyPaidOrder(env, outTradeNo);
-  if (!verified.ok) return verified;
 
   const now = Date.now();
   const updated = await env.DB.prepare(
-    `UPDATE orders SET status = 'paid', paid_at = ? WHERE out_trade_no = ? AND status != 'paid'`
-  ).bind(now, outTradeNo).run();
+    `UPDATE orders
+     SET status = 'paid', paid_at = ?, afdian_out_trade_no = ?
+     WHERE out_trade_no = ? AND status != 'paid'`
+  ).bind(now, afdianTradeNo || null, customOrderId).run();
   if (!updated.meta || updated.meta.changes === 0) {
     return { ok: true, duplicate: true, userId: order.user_id };
   }
   await env.DB.prepare('UPDATE users SET unlocked = 1 WHERE id = ?').bind(order.user_id).run();
   await env.DB.prepare(
     'INSERT OR REPLACE INTO webhook_events (out_trade_no, processed_at, result) VALUES (?, ?, ?)'
-  ).bind(outTradeNo, now, 'unlocked').run();
+  ).bind(customOrderId, now, 'unlocked').run();
   return { ok: true, duplicate: false, userId: order.user_id };
+}
+
+async function unlockFromAfdianTradeNo(env, afdianTradeNo) {
+  const existing = await env.DB.prepare(
+    'SELECT * FROM orders WHERE afdian_out_trade_no = ?'
+  ).bind(afdianTradeNo).first();
+  if (existing && existing.status === 'paid') {
+    return { ok: true, duplicate: true, userId: existing.user_id };
+  }
+  const verified = await queryAfdianByTradeNo(env, afdianTradeNo);
+  return unlockVerifiedOrder(env, verified);
+}
+
+function checkoutUrl(env, customOrderId) {
+  const raw = String(env.AFDIAN_CHECKOUT_URL || '').trim();
+  const url = new URL(raw);
+  url.searchParams.set('custom_order_id', customOrderId);
+  return url.toString();
 }
 
 async function handleRegister(request, env) {
@@ -302,13 +395,13 @@ async function handleLogout(request, env) {
 
 async function handleMe(request, env) {
   const user = await currentUser(request, env);
-  if (!user) return json({ ok: true, loggedIn: false, unlocked: false, payConfigured: mbdConfigured(env) });
+  if (!user) return json({ ok: true, loggedIn: false, unlocked: false, payConfigured: afdianConfigured(env) });
   return json({
     ok: true,
     loggedIn: true,
     username: user.username,
     unlocked: !!user.unlocked,
-    payConfigured: mbdConfigured(env)
+    payConfigured: afdianConfigured(env)
   });
 }
 
@@ -335,16 +428,11 @@ async function handleChangePassword(request, env) {
   return json({ ok: true });
 }
 
-function requestOrigin(request, env) {
-  const url = new URL(request.url);
-  return (env.SITE_ORIGIN || url.origin || '').replace(/\/$/, '');
-}
-
 async function handleCreateOrder(request, env) {
   const user = await currentUser(request, env);
   if (!user) return json({ ok: false, message: '请先登录或注册' }, 401);
   if (user.unlocked) return json({ ok: true, alreadyUnlocked: true, message: '已解锁' });
-  if (!mbdConfigured(env)) {
+  if (!afdianConfigured(env)) {
     return json({
       ok: false,
       code: 'pay_not_configured',
@@ -356,69 +444,44 @@ async function handleCreateOrder(request, env) {
   const payway = body.payway === 'wechat' ? 'wechat' : 'alipay';
   const outTradeNo = newOrderId();
   const amount = expectedAmount(env);
-  const origin = requestOrigin(request, env);
-  const returnUrl = `${origin}/?paid=1`;
+
+  let url;
+  try {
+    url = checkoutUrl(env, outTradeNo);
+  } catch {
+    return json({ ok: false, message: '支付暂未开放' }, 503);
+  }
 
   await env.DB.prepare(
-    `INSERT INTO orders (out_trade_no, user_id, amount, payway, status, created_at)
-     VALUES (?, ?, ?, ?, 'pending', ?)`
-  ).bind(outTradeNo, user.id, amount, payway, Date.now()).run();
+    `INSERT INTO orders (out_trade_no, user_id, amount, payway, status, pay_payload, created_at)
+     VALUES (?, ?, ?, ?, 'pending', ?, ?)`
+  ).bind(outTradeNo, user.id, amount, payway, url, Date.now()).run();
 
-  try {
-    if (payway === 'wechat') {
-      const result = await mbdPost(env, '/release/wx/prepay', {
-        channel: 'h5',
-        description: '观己图鉴全站解锁',
-        amount_total: amount,
-        out_trade_no: outTradeNo
-      });
-      if (!result || result.error || !result.h5_url) {
-        return json({ ok: false, message: '暂时无法付款' }, 502);
-      }
-      await env.DB.prepare('UPDATE orders SET pay_payload = ? WHERE out_trade_no = ?')
-        .bind(JSON.stringify({ h5_url: result.h5_url }), outTradeNo).run();
-      return json({ ok: true, out_trade_no: outTradeNo, mode: 'redirect', url: result.h5_url });
-    }
-
-    const result = await mbdPost(env, '/release/alipay/pay', {
-      url: returnUrl,
-      callback_url: returnUrl,
-      description: '观己图鉴全站解锁',
-      amount_total: amount,
-      out_trade_no: outTradeNo
-    });
-    if (!result || result.error || !result.body) {
-      return json({ ok: false, message: '暂时无法付款' }, 502);
-    }
-    await env.DB.prepare('UPDATE orders SET pay_payload = ? WHERE out_trade_no = ?')
-      .bind(result.body, outTradeNo).run();
-    return json({
-      ok: true,
-      out_trade_no: outTradeNo,
-      mode: 'redirect',
-      url: `/pay/go?out_trade_no=${encodeURIComponent(outTradeNo)}`
-    });
-  } catch {
-    return json({ ok: false, message: '暂时无法付款' }, 502);
-  }
+  return json({
+    ok: true,
+    out_trade_no: outTradeNo,
+    mode: 'redirect',
+    url
+  });
 }
 
-async function handlePayGo(request, env) {
-  const user = await currentUser(request, env);
-  if (!user) return new Response('请先登录或注册', { status: 401 });
-  const outTradeNo = new URL(request.url).searchParams.get('out_trade_no') || '';
-  const order = await env.DB.prepare('SELECT * FROM orders WHERE out_trade_no = ?').bind(outTradeNo).first();
-  if (!order || order.user_id !== user.id || !order.pay_payload) {
-    return new Response('找不到待支付订单', { status: 404 });
+async function reconcileLocalOrder(env, order) {
+  if (order.status === 'paid') return { ok: true, duplicate: true };
+  if (order.afdian_out_trade_no) {
+    const verified = await queryAfdianByTradeNo(env, order.afdian_out_trade_no);
+    if (verified.temporary) return verified;
+    if (verified.ok && verified.customOrderId === order.out_trade_no) {
+      return unlockVerifiedOrder(env, verified);
+    }
+    if (verified.ok) return { ok: false, temporary: false, reason: '订单与账户不匹配' };
+    if (verified.reason === '查单结果缺少 custom_order_id') return verified;
   }
-  if (order.payway === 'wechat') {
-    const payload = JSON.parse(order.pay_payload);
-    return Response.redirect(payload.h5_url, 302);
+  const matched = await findAfdianOrderByCustomId(env, order.out_trade_no);
+  if (!matched.ok) return matched;
+  if (matched.customOrderId !== order.out_trade_no) {
+    return { ok: false, temporary: false, reason: '订单与账户不匹配' };
   }
-  return new Response(order.pay_payload, {
-    status: 200,
-    headers: { 'Content-Type': 'text/html; charset=utf-8' }
-  });
+  return unlockVerifiedOrder(env, matched);
 }
 
 async function handleOrderStatus(request, env) {
@@ -428,13 +491,12 @@ async function handleOrderStatus(request, env) {
   const order = await env.DB.prepare('SELECT * FROM orders WHERE out_trade_no = ?').bind(outTradeNo).first();
   if (!order || order.user_id !== user.id) return json({ ok: false, message: '找不到订单' }, 404);
 
-  if (order.status !== 'paid' && mbdConfigured(env)) {
+  if (order.status !== 'paid' && afdianConfigured(env)) {
     const now = Date.now();
     const last = Number(order.last_query_at || 0);
     if (!last || now - last >= QUERY_MIN_INTERVAL_MS) {
       await env.DB.prepare('UPDATE orders SET last_query_at = ? WHERE out_trade_no = ?').bind(now, outTradeNo).run();
-      const verified = await verifyPaidOrder(env, outTradeNo);
-      if (verified.ok) await unlockPaidOrder(env, outTradeNo);
+      await reconcileLocalOrder(env, order);
     }
   }
 
@@ -486,22 +548,18 @@ async function handleRedeem(request, env) {
   return json({ ok: true, unlocked: true, username: user.username });
 }
 
-async function handleWebhook(request, env) {
+async function handleAfdianWebhook(request, env) {
   const body = await readJson(request);
-  if (!body || body.type !== 'charge_succeeded' || !body.data || !body.data.out_trade_no) {
-    return json({ ok: true, ignored: true });
-  }
-  if (!mbdConfigured(env)) {
-    return json({ ok: false, message: '支付暂未开放' }, 503);
-  }
-  const outTradeNo = String(body.data.out_trade_no);
+  const order = body && body.data && body.data.order ? body.data.order : null;
+  const afdianTradeNo = order && order.out_trade_no ? String(order.out_trade_no) : '';
+  if (!afdianTradeNo) return afdianAck();
+  if (!afdianConfigured(env)) return json({ ec: 503, em: 'pay not configured' }, 503);
   try {
-    const result = await unlockPaidOrder(env, outTradeNo);
-    if (result.temporary) return json({ ok: false, message: '暂时无法核实订单' }, 503);
-    if (!result.ok) return json({ ok: true, unlocked: false });
-    return json({ ok: true, unlocked: true, duplicate: !!result.duplicate });
+    const result = await unlockFromAfdianTradeNo(env, afdianTradeNo);
+    if (result.temporary) return json({ ec: 503, em: 'query unavailable' }, 503);
+    return afdianAck();
   } catch {
-    return json({ ok: false, message: '暂时无法核实订单' }, 503);
+    return json({ ec: 503, em: 'query unavailable' }, 503);
   }
 }
 
@@ -515,8 +573,9 @@ export async function handleRequest(request, env) {
   let response;
 
   try {
+    await ensureSchema(env);
     if (path === '/api/health' && request.method === 'GET') {
-      response = json({ ok: true, payConfigured: mbdConfigured(env) });
+      response = json({ ok: true, payConfigured: afdianConfigured(env) });
     } else if (path === '/api/register' && request.method === 'POST') {
       response = await handleRegister(request, env);
     } else if (path === '/api/login' && request.method === 'POST') {
@@ -533,10 +592,8 @@ export async function handleRequest(request, env) {
       response = await handleOrderStatus(request, env);
     } else if (path === '/api/redeem' && request.method === 'POST') {
       response = await handleRedeem(request, env);
-    } else if (path === '/api/mbd/webhook' && request.method === 'POST') {
-      response = await handleWebhook(request, env);
-    } else if (path === '/pay/go' && request.method === 'GET') {
-      response = await handlePayGo(request, env);
+    } else if (path === '/api/afdian/webhook' && request.method === 'POST') {
+      response = await handleAfdianWebhook(request, env);
     } else {
       response = json({ ok: false, message: 'Not found' }, 404);
     }

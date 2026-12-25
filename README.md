@@ -26,7 +26,7 @@ private_codes/            # 本地明文卡密目录（已在 .gitignore 中排�
 
 ## 账户解锁（本分支）
 
-网站直接购买走面包多 Pay。买家注册登录后付款，服务端生成订单号并绑定账户。收到面包多 webhook 后，必须再调用订单查询，确认已支付且金额为 99 分，才开通该账户。
+网站直接购买走爱发电。买家注册登录后付款，服务端生成订单号并绑定账户，再跳到爱发电下单页，链接末尾带 `custom_order_id`。收到爱发电 webhook 后，必须再调用查订单接口，确认已支付、金额为 ¥0.99、方案匹配，并且查单结果带回本站 `custom_order_id`，才开通该账户。查单结果没有 `custom_order_id` 时不能解锁。
 
 小红书渠道保留。小红书买家拿到兑换码后，登录本站输入；兑换码第一次使用时绑定当前账户。
 
@@ -34,12 +34,12 @@ private_codes/            # 本地明文卡密目录（已在 .gitignore 中排�
 
 ```bash
 node tools/import_code_hashes.mjs
-MBD_MOCK=1 node server/local.mjs
+AFDIAN_MOCK=1 node server/local.mjs
 ```
 
 密钥只放环境变量，参见 `.env.example` 与 `.dev.vars.example`。明文兑换码只放在 `private_codes/`，哈希白名单在 `private/code_hashes.json`，都不要放进 `site/`。
 
-上线时把 `vercel.json` 里的 `WORKER_HOST` 换成实际 Worker 域名，让 `/api` 和 `/pay/go` 与网站同域，会话 Cookie 才能带上。同时在 Vercel 和 Worker 配置同一个 `ORIGIN_SECRET`。Vercel 回源时会覆盖写入 `x-origin-secret`，Worker 只有核对通过后才采用 Vercel 提供的访客 IP（`x-real-ip` / `x-forwarded-for`）。没有可信 IP 时只按账户限流。注册不收集邮箱，因此没有邮箱找回密码。
+`vercel.json` 已把 `/api` 代理到现有 Worker，会话 Cookie 与网站同域。同时在 Vercel 和 Worker 配置同一个 `ORIGIN_SECRET`。Vercel 回源时会覆盖写入 `x-origin-secret`，Worker 只有核对通过后才采用 Vercel 提供的访客 IP（`x-real-ip` / `x-forwarded-for`）。没有可信 IP 时只按账户限流。注册不收集邮箱，因此没有邮箱找回密码。
 
 ## 开通正式收款与自动发码（3 步上手）
 
