@@ -13,7 +13,7 @@
     brandName: '观己图鉴',
     brandSubtitle: '观山海，亦观己',
     siteUrl: 'https://test.tynriclab.cv/',
-    price: '0.99',
+    price: '1',
     originalPrice: '9.90',
     currency: '¥',
     apiBase: '',
@@ -36,7 +36,7 @@
   let unlockedBeasts = new Set();
   let COL = { favs: [], records: [], unlocked: {}, freeId: null, paid: false, gender: null, unlockMeta: null };
   let LEGACY_DEVICE_PAID = false;
-  let ACCOUNT = { loggedIn: false, username: '', unlocked: false, payConfigured: false };
+  let ACCOUNT = { loggedIn: false, username: '', unlocked: false, payConfigured: false, payCode: '', itemUrl: '' };
   let accountMode = 'login';
 
   let quizState = null;
@@ -149,10 +149,12 @@
         loggedIn: !!(data && data.loggedIn),
         username: (data && data.username) || '',
         unlocked: !!(data && data.unlocked),
-        payConfigured: !!(data && data.payConfigured)
+        payConfigured: !!(data && data.payConfigured),
+        payCode: (data && data.payCode) || '',
+        itemUrl: (data && data.itemUrl) || ''
       };
     } catch {
-      ACCOUNT = { loggedIn: false, username: '', unlocked: false, payConfigured: false };
+      ACCOUNT = { loggedIn: false, username: '', unlocked: false, payConfigured: false, payCode: '', itemUrl: '' };
     }
     applyAccountUnlock();
     renderAccountBox();
@@ -172,6 +174,8 @@
       accountBox.hidden = true;
       loggedPanel.hidden = changing;
       $('accountName').textContent = ACCOUNT.username;
+      const payCodeInput = $('payCodeValue');
+      if (payCodeInput) payCodeInput.value = ACCOUNT.payCode || '';
     } else {
       accountBox.hidden = changing;
       loggedPanel.hidden = true;
@@ -208,7 +212,7 @@
     const t = payTarget ? testMeta(payTarget) : null;
     title.textContent = t ? `解锁「${t.title}」` : '解锁全部测试';
     desc.hidden = false;
-    desc.textContent = `¥${CFG.price || '0.99'} · 永久有效`;
+    desc.textContent = `¥${CFG.price || '1'} · 永久有效`;
   }
 
   function setAccountMode(mode) {
@@ -347,7 +351,7 @@
     const t = targetId ? testMeta(targetId) : null;
 
     $('paytitle').textContent = t ? `解锁「${t.title}」` : '解锁全部测试';
-    $('payDesc').textContent = `¥${CFG.price || '0.99'} · 永久有效`;
+    $('payDesc').textContent = `¥${CFG.price || '1'} · 永久有效`;
 
     $('paystatus').textContent = '';
     $('paystatus').className = 'status-msg';
@@ -1980,6 +1984,7 @@
     $('changePassBtn').addEventListener('click', submitPasswordChange);
     $('payAliBtn').addEventListener('click', () => startPay('alipay'));
     $('payWxBtn').addEventListener('click', () => startPay('wechat'));
+    $('copyPayCodeBtn').addEventListener('click', copyPayCode);
     $('payXhsBtn').addEventListener('click', showXhsNotice);
     $('accountPass').addEventListener('keydown', e => {
       if (e.key === 'Enter') submitAccount(accountMode === 'register' ? 'register' : 'login');
@@ -2076,7 +2081,7 @@
 
   async function logoutAccount() {
     try { await api('/api/logout', { method: 'POST', body: '{}' }); } catch {}
-    ACCOUNT = { loggedIn: false, username: '', unlocked: false, payConfigured: ACCOUNT.payConfigured };
+    ACCOUNT = { loggedIn: false, username: '', unlocked: false, payConfigured: ACCOUNT.payConfigured, payCode: '', itemUrl: ACCOUNT.itemUrl };
     applyAccountUnlock();
     renderAccountBox();
     renderHome();
@@ -2090,6 +2095,21 @@
     notice.hidden = false;
   }
 
+  async function copyPayCode() {
+    const code = ($('payCodeValue') && $('payCodeValue').value) || ACCOUNT.payCode || '';
+    const notice = $('payChannelNotice');
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      notice.hidden = false;
+      notice.textContent = '已复制';
+    } catch {
+      $('payCodeValue').select();
+      notice.hidden = false;
+      notice.textContent = '请手动复制';
+    }
+  }
+
   async function startPay(payway) {
     const notice = $('payChannelNotice');
     notice.hidden = false;
@@ -2097,7 +2117,11 @@
       notice.textContent = '请先登录或注册';
       return;
     }
-    notice.textContent = '正在下单…';
+    if (!ACCOUNT.payConfigured) {
+      notice.textContent = '支付暂未开放';
+      return;
+    }
+    notice.textContent = '正在打开…';
     try {
       const { res, data } = await api('/api/orders', {
         method: 'POST',
@@ -2114,29 +2138,34 @@
         notice.textContent = (data && data.message) || '暂时无法付款';
         return;
       }
+      if (data.payCode) {
+        ACCOUNT.payCode = data.payCode;
+        if ($('payCodeValue')) $('payCodeValue').value = data.payCode;
+      }
       notice.textContent = '付款完成后自动解锁';
-      try { sessionStorage.setItem('shanhai-pending-order', data.out_trade_no || ''); } catch {}
+      try { sessionStorage.setItem('shanhai-pending-pay', '1'); } catch {}
       if (data.url) location.href = data.url;
     } catch {
       notice.textContent = '暂时无法付款';
     }
   }
 
-  function pollOrder(outTradeNo) {
-    if (!outTradeNo) return;
+  function pollPay() {
     let left = 40;
     const tick = async () => {
       left -= 1;
       try {
         await refreshAccount();
         if (ACCOUNT.unlocked) {
+          try { sessionStorage.removeItem('shanhai-pending-pay'); } catch {}
           closePay();
           renderHome();
           showToast('已解锁');
           return;
         }
-        const { data } = await api(`/api/orders/status?out_trade_no=${encodeURIComponent(outTradeNo)}`, { method: 'GET' });
+        const { data } = await api('/api/pay/status', { method: 'GET' });
         if (data && data.unlocked) {
+          try { sessionStorage.removeItem('shanhai-pending-pay'); } catch {}
           await refreshAccount();
           closePay();
           renderHome();
@@ -2184,17 +2213,22 @@
 
     const params = new URLSearchParams(location.search);
     const urlCode = params.get('code') || params.get('unlock');
-    if (params.get('paid') === '1') {
+    let pending = '';
+    try { pending = sessionStorage.getItem('shanhai-pending-pay') || ''; } catch {}
+    if (params.get('paid') === '1' || pending) {
       await refreshAccount();
       renderHome();
-      let pending = '';
-      try { pending = sessionStorage.getItem('shanhai-pending-order') || ''; } catch {}
-      if (ACCOUNT.unlocked) showToast('已解锁');
-      else {
-        renderPayModal(null);
-        if (pending) pollOrder(pending);
+      if (ACCOUNT.unlocked) {
+        try { sessionStorage.removeItem('shanhai-pending-pay'); } catch {}
+        showToast('已解锁');
       }
-      history.replaceState(null, '', location.pathname + (location.hash || '#/'));
+      else if (pending) {
+        renderPayModal(null);
+        pollPay();
+      }
+      if (params.get('paid') === '1') {
+        history.replaceState(null, '', location.pathname + (location.hash || '#/'));
+      }
     } else if (urlCode && !COL.paid) {
       renderPayModal(null);
       $('unlockcode').value = urlCode.trim().toUpperCase();

@@ -2251,10 +2251,19 @@ details.wallbox[open] .wall-sum-right::after {
   gap: 8px;
 }
 
-.pay-box .redeem-box {
+.pay-box .redeem-box,
+.pay-box .paycode-box {
   margin-top: 0;
   padding-top: 0;
   border-top: 0;
+}
+
+.pay-box .paycode-box {
+  margin-top: 12px;
+}
+
+.pay-box .paycode-box .redeem-tip {
+  margin: 6px 0 0;
 }
 
 .account-actions,

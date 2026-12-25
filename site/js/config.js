@@ -1,7 +1,7 @@
 /**
  * 观己图鉴（GUANJI ATLAS）· 商业化配置
  *
- * 网站直接购买走面包多 Pay，由服务端环境变量提供 app_id / app_key。
+ * 网站直接购买走爱发电。登录后显示账户识别码，付款时贴到留言。
  * 小红书店铺链接填在 xhsShopUrl；买家付款后拿到兑换码，登录本站后输入绑定。
  * apiBase 留空表示与页面同域。若前端和 Worker 不同域，填 Worker 根地址。
  */
@@ -11,7 +11,7 @@ window.SHANHAI_CONFIG = {
   siteUrl: 'https://test.tynriclab.cv/',
   version: 'v2.0',
 
-  price: '0.99',
+  price: '1',
   originalPrice: '9.90',
   currency: '¥',
   productTitle: '全站 34 套测试 · 永久买断',

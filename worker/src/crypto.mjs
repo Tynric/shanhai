@@ -24,6 +24,16 @@ export function newOrderId() {
   return `SH${Date.now()}${randomHex(6)}`;
 }
 
+const PAY_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function newPayCode() {
+  const buf = new Uint8Array(12);
+  crypto.getRandomValues(buf);
+  let body = '';
+  for (const byte of buf) body += PAY_CODE_ALPHABET[byte % PAY_CODE_ALPHABET.length];
+  return `GJ${body}`;
+}
+
 function hexToBytes(hex) {
   const out = new Uint8Array(hex.length / 2);
   for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
@@ -63,12 +73,8 @@ export async function verifyPassword(password, stored) {
   return diff === 0;
 }
 
-export function signMbd(params, appKey) {
-  const entries = Object.entries(params)
-    .filter(([, value]) => value !== undefined && value !== null && String(value) !== '')
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const stringA = entries.map(([key, value]) => `${key}=${value}`).join('&');
-  return md5Hex(`${stringA}&key=${appKey}`);
+export function signAfdian(token, userId, paramsJson, ts) {
+  return md5Hex(`${token}params${paramsJson}ts${ts}user_id${userId}`);
 }
 
 export { CODE_SALT };

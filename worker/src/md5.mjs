@@ -1,4 +1,4 @@
-// Compact MD5 for 面包多 request signatures. Web Crypto does not provide MD5.
+// Compact MD5 for 爱发电 OpenAPI request signatures. Web Crypto does not provide MD5.
 function cmn(q, a, b, x, s, t) {
   a = (a + q + x + t) | 0;
   return (((a << s) | (a >>> (32 - s))) + b) | 0;
