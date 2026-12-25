@@ -47,34 +47,38 @@ export function startLocalServer(options = {}) {
   fs.mkdirSync(path.dirname(sqlitePath), { recursive: true });
   const sqlite = new DatabaseSync(sqlitePath);
   sqlite.exec(fs.readFileSync(path.join(ROOT, 'worker/schema.sql'), 'utf8'));
-  try {
-    sqlite.exec('ALTER TABLE orders ADD COLUMN afdian_out_trade_no TEXT');
-  } catch {
-    // Existing local databases already have the column.
+  for (const sql of [
+    'ALTER TABLE orders ADD COLUMN afdian_out_trade_no TEXT',
+    'ALTER TABLE users ADD COLUMN pay_code TEXT',
+    'ALTER TABLE users ADD COLUMN last_pay_query_at INTEGER'
+  ]) {
+    try {
+      sqlite.exec(sql);
+    } catch {
+      // Existing local databases already have the column.
+    }
   }
 
   const mockEnabled = options.mock ?? process.env.AFDIAN_MOCK === '1';
   const userId = options.userId ?? process.env.AFDIAN_USER_ID ?? (mockEnabled ? 'mock-user' : '');
   const token = options.token ?? process.env.AFDIAN_TOKEN ?? (mockEnabled ? 'mock-token' : '');
-  const planId = options.planId ?? process.env.AFDIAN_PLAN_ID ?? (mockEnabled ? 'mock-plan' : '');
-  const checkoutUrl = options.checkoutUrl ?? process.env.AFDIAN_CHECKOUT_URL ?? (
-    mockEnabled
-      ? `http://127.0.0.1:${port}/mock-afdian/checkout?product_type=1&plan_id=${encodeURIComponent(planId || 'mock-plan')}&sku=%5B%7B%22sku_id%22%3A%22mock-sku%22%2C%22count%22%3A1%7D%5D`
-      : ''
-  );
-  const mock = mockEnabled ? createMockAfdian(userId || 'mock-user', token || 'mock-token', planId || 'mock-plan') : null;
+  const planId = options.planId ?? process.env.AFDIAN_PLAN_ID ?? '06dc97f8000211f28653525400c8052f';
+  const itemUrl = options.itemUrl ?? options.checkoutUrl ?? process.env.AFDIAN_ITEM_URL ?? process.env.AFDIAN_CHECKOUT_URL
+    ?? 'https://afdian.com/item/06dc97f8000211f28653525400c8052f';
+  const mock = mockEnabled ? createMockAfdian(userId || 'mock-user', token || 'mock-token', planId) : null;
 
   const env = {
     DB: createD1(sqlite),
     AFDIAN_USER_ID: userId,
     AFDIAN_TOKEN: token,
     AFDIAN_PLAN_ID: planId,
-    AFDIAN_CHECKOUT_URL: checkoutUrl,
+    AFDIAN_ITEM_URL: itemUrl,
+    AFDIAN_CHECKOUT_URL: itemUrl,
     AFDIAN_API_BASE: options.apiBase || process.env.AFDIAN_API_BASE || (mockEnabled ? `http://127.0.0.1:${port}/mock-afdian` : ''),
     AFDIAN_MOCK: mockEnabled ? '1' : '',
     SITE_ORIGIN: options.siteOrigin || process.env.SITE_ORIGIN || `http://127.0.0.1:${port}`,
     PUBLIC_BASE_URL: options.publicBase || process.env.PUBLIC_BASE_URL || `http://127.0.0.1:${port}`,
-    PRODUCT_AMOUNT_FEN: String(options.amountFen || process.env.PRODUCT_AMOUNT_FEN || 99),
+    PRODUCT_AMOUNT_FEN: String(options.amountFen || process.env.PRODUCT_AMOUNT_FEN || 100),
     COOKIE_SECURE: '',
     COOKIE_CROSS_SITE: '',
     TRUST_LOCAL_REMOTE_IP: options.trustLocalIp === false ? '' : '1',

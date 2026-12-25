@@ -20,7 +20,7 @@ before(async () => {
     mock: true,
     userId: 'mock-user',
     token: 'mock-token',
-    planId: 'mock-plan'
+    planId: '06dc97f8000211f28653525400c8052f'
   });
   chrome = spawn('google-chrome', [
     '--headless=new',

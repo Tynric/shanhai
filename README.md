@@ -26,7 +26,7 @@ private_codes/            # 本地明文卡密目录（已在 .gitignore 中排�
 
 ## 账户解锁（本分支）
 
-网站直接购买走爱发电。买家注册登录后付款，服务端生成订单号并绑定账户，再跳到爱发电下单页，链接末尾带 `custom_order_id`。收到爱发电 webhook 后，必须再调用查订单接口，确认已支付、金额为 ¥0.99、方案匹配，并且查单结果带回本站 `custom_order_id`，才开通该账户。查单结果没有 `custom_order_id` 时不能解锁。
+网站直接购买走爱发电。买家登录后看到绑定本账户的识别码，复制后跳转商品页，付款时把识别码贴到留言。收到爱发电 webhook 后，只取订单号再查单，确认已支付、金额为 ¥1、方案匹配，并且查单结果的留言对上某个账户识别码，才开通该账户。
 
 小红书渠道保留。小红书买家拿到兑换码后，登录本站输入；兑换码第一次使用时绑定当前账户。
 
@@ -56,7 +56,7 @@ AFDIAN_MOCK=1 node server/local.mjs
    - `site/data/code_hashes.json`：仅保存不可逆的 SHA-256 摘要，安全提交到仓库即可。
 
 2. **填写你的商品购买链接**
-   编辑 [`site/js/config.js`](site/js/config.js)，将你在小红书店铺 / 面包多 / 爱发电创建好的 ¥0.99 商品链接填入 `channels[].url`，并更新 `supportContact` 客服联系方式。
+   编辑 [`site/js/config.js`](site/js/config.js)，将你在小红书店铺创建好的商品链接填入，并更新 `supportContact` 客服联系方式。网站直接购买跳转到爱发电商品页。
 
 3. **推送自动上线**
    提交 `site/js/config.js` 与 `site/data/code_hashes.json` 到 `main` 分支，GitHub Actions 会自动将 `site/` 部署到 `https://test.tynriclab.cv`。

@@ -24,6 +24,16 @@ export function newOrderId() {
   return `SH${Date.now()}${randomHex(6)}`;
 }
 
+const PAY_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function newPayCode() {
+  const buf = new Uint8Array(12);
+  crypto.getRandomValues(buf);
+  let body = '';
+  for (const byte of buf) body += PAY_CODE_ALPHABET[byte % PAY_CODE_ALPHABET.length];
+  return `GJ${body}`;
+}
+
 function hexToBytes(hex) {
   const out = new Uint8Array(hex.length / 2);
   for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
