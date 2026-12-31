@@ -3,7 +3,9 @@ CREATE TABLE IF NOT EXISTS users (
   username TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   unlocked INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  pay_code TEXT,
+  last_pay_query_at INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -22,7 +24,8 @@ CREATE TABLE IF NOT EXISTS orders (
   pay_payload TEXT,
   created_at INTEGER NOT NULL,
   paid_at INTEGER,
-  last_query_at INTEGER
+  last_query_at INTEGER,
+  afdian_out_trade_no TEXT
 );
 
 CREATE TABLE IF NOT EXISTS codes (
@@ -46,3 +49,5 @@ CREATE TABLE IF NOT EXISTS rate_limits (
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id);
 CREATE INDEX IF NOT EXISTS idx_codes_bound ON codes(bound_user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_afdian_trade ON orders(afdian_out_trade_no);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_pay_code ON users(pay_code);

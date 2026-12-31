@@ -210,7 +210,7 @@
     <div class="modal-box pay-box">
       <button type="button" class="modal-x" id="payCloseX" aria-label="关闭解锁窗口">×</button>
       <h3 class="pay-title" id="paytitle">解锁全部测试</h3>
-      <p class="pay-desc" id="payDesc">¥0.99 · 永久有效</p>
+      <p class="pay-desc" id="payDesc">¥1 · 永久有效</p>
       <div class="account-box" id="accountBox">
         <div class="account-tabs" id="accountTabs">
           <button type="button" class="account-tab on" id="tabLogin">登录</button>
@@ -241,6 +241,14 @@
             <input class="codeinput" id="unlockcode" type="text" placeholder="SH26-XXXX-XXXX" autocomplete="off" spellcheck="false">
             <button type="button" class="btn primary redeem-btn" id="submitCodeBtn">解锁</button>
           </div>
+        </div>
+        <div class="paycode-box" id="payCodeBox">
+          <label class="redeem-label" for="payCodeValue"><strong>识别码</strong></label>
+          <div class="redeem-row">
+            <input class="codeinput" id="payCodeValue" type="text" readonly>
+            <button type="button" class="btn ghost redeem-btn" id="copyPayCodeBtn">复制</button>
+          </div>
+          <p class="redeem-tip">付款时贴到留言</p>
         </div>
         <div class="pay-mini-row" id="payActions">
           <button type="button" class="btn ghost sm" id="payAliBtn">支付宝</button>

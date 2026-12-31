@@ -18,8 +18,9 @@ before(async () => {
     port,
     sqlitePath: path.join(tmpDir, 'layout.sqlite'),
     mock: true,
-    appId: 'mock-app',
-    appKey: 'mock-key'
+    userId: 'mock-user',
+    token: 'mock-token',
+    planId: '06dc97f8000211f28653525400c8052f'
   });
   chrome = spawn('google-chrome', [
     '--headless=new',
