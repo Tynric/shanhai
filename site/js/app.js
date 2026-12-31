@@ -246,7 +246,7 @@
 
   function preloadBundleQuietly() {
     if (bundlePromise) return bundlePromise;
-    bundlePromise = fetchJSON('data/tests_bundle.json?v=20261224d')
+    bundlePromise = fetchJSON('data/tests_bundle.json?v=20261231b')
       .then(all => {
         Object.entries(all).forEach(([id, data]) => {
           if (!TEST_CACHE.has(id)) TEST_CACHE.set(id, data);
@@ -259,7 +259,7 @@
 
   function prefetchTest(id) {
     if (!id || TEST_CACHE.has(id) || INFLIGHT_TESTS.has(id)) return;
-    const p = fetchJSON(`data/tests/${encodeURIComponent(id)}.json?v=20261224d`)
+    const p = fetchJSON(`data/tests/${encodeURIComponent(id)}.json?v=20261231b`)
       .then(data => {
         TEST_CACHE.set(id, data);
         INFLIGHT_TESTS.delete(id);
@@ -278,7 +278,7 @@
       const hit = await INFLIGHT_TESTS.get(id);
       if (hit) return hit;
     }
-    const p = fetchJSON(`data/tests/${encodeURIComponent(id)}.json?v=20261224d`, { priority: 'high' })
+    const p = fetchJSON(`data/tests/${encodeURIComponent(id)}.json?v=20261231b`, { priority: 'high' })
       .then(data => {
         TEST_CACHE.set(id, data);
         INFLIGHT_TESTS.delete(id);
@@ -742,7 +742,7 @@
   }
 
   function totalProgress() {
-    if (!CATALOG) return { got: 0, total: 288, pct: 0 };
+    if (!CATALOG) return { got: 0, total: 384, pct: 0 };
     let got = 0; let total = 0;
     CATALOG.tests.forEach(t => { const p = testProgress(t); got += p.got; total += p.total; });
     return { got, total, pct: total ? Math.round((got / total) * 100) : 0 };
@@ -1356,6 +1356,43 @@
       const secs = beastSectionsHTML(b, bloodHTML, radarHTML);
       $('analysis').innerHTML = `<h2>完整深度解析</h2><p class="hint">你的血脉雷达图与「${esc(b.name)}」的 ${secs.count} 项性格图谱，点开细看。</p>${secs.html}`;
       renderResultActions('shanhai', b.id, false);
+    } else if (data.engine === 'bxian') {
+      const scores = data.dims.map(() => 0);
+      ans.forEach((a, i) => { if (a != null) { const o = deck[i][1][a]; scores[o[1]] += 2; scores[o[2]] += 1; } });
+      let catIdx = 0; for (let i = 1; i < scores.length; i++) if (scores[i] > scores[catIdx]) catIdx = i;
+      const cat = data.dims[catIdx];
+      const norm = Math.sqrt(scores.reduce((x, v) => x + v * v, 0)) || 1;
+      const cand = Object.entries(data.results).filter(([, r]) => r.cat === cat)
+        .map(([k, r]) => ({ k, r, cos: r.vec.reduce((x, v, i) => x + v * scores[i], 0) / (norm * Math.sqrt(r.vec.reduce((x, v) => x + v * v, 0))) }))
+        .sort((a, b) => b.cos - a.cos || a.k.localeCompare(b.k));
+      let winC = cand[0];
+      if (winC.r.rare) { const bestReg = cand.find(c => !c.r.rare); if (bestReg && winC.cos - bestReg.cos < 0.004) winC = bestReg; }
+      const win = winC.k, b = data.results[win];
+      const sorted = data.dims.map((d, i) => [d, scores[i]]).sort((a, b2) => b2[1] - a[1]);
+      const total = scores.reduce((x, v) => x + v, 0) || 1;
+      const names = {}; data.dims.forEach(d => { names[d] = d; });
+      const ps = pct100(sorted.map(([, v]) => v));
+      consumeFree(testId); recordResult(testId, win, b.n);
+      lastResult = { kind: 'standard', testId, resultKey: win, title: data.title, b, sorted, total, names, imgPath: b.img, noFav: false };
+      renderResultActions(testId, win, false);
+      $('rcard').innerHTML = `
+        <div class="rcard-media"><img src="${encodeImgPath(b.img)}" alt="${esc(b.n)}"></div>
+        <div class="rcard-info">
+          <div class="rcard-tag">${esc(data.title)} · ${esc(cat)}类 · 专属图鉴${b.rare ? ' · 稀有' : ''}</div>
+          <h3>${esc(b.n)}</h3>
+          ${b.quote ? `<div class="quote">「${esc(shTxt(b.quote))}」</div>` : ''}
+          <p class="rcard-desc">${esc(shTxt(b.d))}</p>
+          <div class="rcard-meta-box">主导维度 <b>${esc(sorted[0][0])} ${ps[0]}%</b> · 次高维度 <b>${esc(sorted[1][0])} ${ps[1]}%</b></div>
+        </div>`;
+      const bars = vrows(sorted, k => names[k]).join('');
+      const radarHTML = renderRadarSVG(sorted, k => names[k]);
+      const copySecs = Object.entries(b.copy || {}).filter(([k]) => k !== '金句')
+        .map(([k, v], i) => `<details ${i === 0 ? 'open' : ''}><summary>${esc(k)}</summary><div class="body"><p>${esc(shTxt(v))}</p></div></details>`).join('');
+      $('analysis').innerHTML = `
+        <h2>完整深度解析</h2>
+        <p class="hint">你的「${esc(data.title)}」六维分布与「${esc(b.n)}」的完整图谱，点开细看。</p>
+        <details open><summary>六维雷达图与分布构成</summary><div class="body"><div class="radar-layout">${radarHTML}<div>${bars}</div></div></div></details>
+        ${copySecs}`;
     } else {
       const score = {};
       Object.keys(data.results).forEach(k => { score[k] = 0; });
@@ -2155,8 +2192,8 @@
 
     try {
       const [catData, atlasData] = await Promise.all([
-        fetchJSON('data/catalog.json?v=20261224d'),
-        fetchJSON('data/atlas.json?v=20261224d')
+        fetchJSON('data/catalog.json?v=20261231b'),
+        fetchJSON('data/atlas.json?v=20261231b')
       ]);
       CATALOG = catData;
       ATLAS = atlasData;
