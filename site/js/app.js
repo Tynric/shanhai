@@ -13,11 +13,12 @@
     brandName: '观己图鉴',
     brandSubtitle: '观山海，亦观己',
     siteUrl: 'https://test.tynriclab.cv/',
-    price: '0.99',
+    price: '1',
     originalPrice: '9.90',
     currency: '¥',
     apiBase: '',
     xhsShopUrl: '',
+    afdianUrl: '',
     supportContact: ''
   };
 
@@ -208,7 +209,7 @@
     const t = payTarget ? testMeta(payTarget) : null;
     title.textContent = t ? `解锁「${t.title}」` : '解锁全部测试';
     desc.hidden = false;
-    desc.textContent = `¥${CFG.price || '0.99'} · 永久有效`;
+    desc.textContent = `¥${CFG.price || '1'} · 永久有效`;
   }
 
   function setAccountMode(mode) {
@@ -347,7 +348,7 @@
     const t = targetId ? testMeta(targetId) : null;
 
     $('paytitle').textContent = t ? `解锁「${t.title}」` : '解锁全部测试';
-    $('payDesc').textContent = `¥${CFG.price || '0.99'} · 永久有效`;
+    $('payDesc').textContent = `¥${CFG.price || '1'} · 永久有效`;
 
     $('paystatus').textContent = '';
     $('paystatus').className = 'status-msg';
@@ -2015,6 +2016,14 @@
     $('changePassOpenBtn').addEventListener('click', () => setAccountMode('password'));
     $('changePassBackBtn').addEventListener('click', () => setAccountMode('login'));
     $('changePassBtn').addEventListener('click', submitPasswordChange);
+    $('payAfdianBtn').addEventListener('click', () => {
+      const url = CFG.afdianUrl && /^https?:\/\//i.test(CFG.afdianUrl) ? CFG.afdianUrl : '';
+      const notice = $('payChannelNotice');
+      if (!url) { notice.hidden = false; notice.textContent = '购买入口暂时不可用'; return; }
+      notice.hidden = false;
+      notice.textContent = '请在爱发电订单信息里填写本站用户名：' + (ACCOUNT.username || '');
+      window.open(url, '_blank', 'noopener');
+    });
     $('payAliBtn').addEventListener('click', () => startPay('alipay'));
     $('payWxBtn').addEventListener('click', () => startPay('wechat'));
     $('payXhsBtn').addEventListener('click', showXhsNotice);

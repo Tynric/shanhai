@@ -11,14 +11,15 @@ window.SHANHAI_CONFIG = {
   siteUrl: 'https://test.tynriclab.cv/',
   version: 'v2.0',
 
-  price: '0.99',
+  price: '1',
   originalPrice: '9.90',
   currency: '¥',
-  productTitle: '全站 34 套测试 · 永久买断',
-  productSubtitle: '一次解锁全部 34 套原创心理测试 + 288 幅工笔图鉴 + 无限重测与双人对比',
+  productTitle: '全站测试 · 永久买断',
+  productSubtitle: '一次解锁全部原创心理测试与工笔图鉴，未来新增测试一并解锁，无限重测',
 
   apiBase: '',
   xhsShopUrl: '',
+  afdianUrl: 'https://afdian.com/item/a9e8c8ec00f811f2be925254001e7c00',
 
   supportContact: '如需售后协助，请联系客服邮箱：support@tynriclab.cv'
 };
