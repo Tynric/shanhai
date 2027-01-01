@@ -2022,7 +2022,7 @@
       if (!url) { notice.hidden = false; notice.textContent = '购买入口暂时不可用'; return; }
       notice.hidden = false;
       notice.textContent = '请在爱发电订单信息里填写本站用户名：' + (ACCOUNT.username || '');
-      window.open(url, '_blank', 'noopener');
+      window.open(url + (ACCOUNT.username ? '?custom_order_id=' + encodeURIComponent(ACCOUNT.username) : ''), '_blank', 'noopener');
     });
     $('payAliBtn').addEventListener('click', () => startPay('alipay'));
     $('payWxBtn').addEventListener('click', () => startPay('wechat'));

@@ -505,6 +505,84 @@ async function handleWebhook(request, env) {
   }
 }
 
+
+const AFDIAN_PLAN_ID = '06dc97f8000211f28653525400c8052f';
+const AFDIAN_PUBLIC_KEY_PEM = `-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwwdaCg1Bt+UKZKs0R54y
+lYnuANma49IpgoOwNmk3a0rhg/PQuhUJ0EOZSowIC44l0K3+fqGns3Ygi4AfmEfS
+4EKbdk1ahSxu7Zkp2rHMt+R9GarQFQkwSS/5x1dYiHNVMiR8oIXDgjmvxuNes2Cr
+8fw9dEF0xNBKdkKgG2qAawcN1nZrdyaKWtPVT9m2Hl0ddOO9thZmVLFOb9NVzgYf
+jEgI+KWX6aY19Ka/ghv/L4t1IXmz9pctablN5S0CRWpJW3Cn0k6zSXgjVdKm4uN7
+jRlgSRaf/Ind46vMCm3N2sgwxu/g3bnooW+db0iLo13zzuvyn727Q3UDQ0MmZcEW
+MQIDAQAB
+-----END PUBLIC KEY-----`;
+
+function pemToArrayBuffer(pem) {
+  const b64 = pem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
+  const bin = atob(b64);
+  const buf = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  return buf.buffer;
+}
+
+async function verifyAfdianSign(order, sign) {
+  if (!sign) return false;
+  try {
+    const key = await crypto.subtle.importKey(
+      'spki', pemToArrayBuffer(AFDIAN_PUBLIC_KEY_PEM),
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']
+    );
+    const signStr = `${order.out_trade_no}${order.user_id}${order.plan_id}${order.total_amount}`;
+    const sigBin = atob(sign);
+    const sig = new Uint8Array(sigBin.length);
+    for (let i = 0; i < sigBin.length; i++) sig[i] = sigBin.charCodeAt(i);
+    return await crypto.subtle.verify(
+      'RSASSA-PKCS1-v1_5', key, sig.buffer, new TextEncoder().encode(signStr)
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function handleAfdianWebhook(request, env) {
+  const body = await readJson(request);
+  const data = body && body.data;
+  const order = data && data.order;
+  if (!order || data.type !== 'order') return json({ ec: 200, em: '' });
+  if (Number(order.status) !== 2) return json({ ec: 200, em: '' });
+  if (order.plan_id !== AFDIAN_PLAN_ID) return json({ ec: 200, em: '' });
+  if (!(Number(order.total_amount) >= 1)) return json({ ec: 200, em: '' });
+  if (!(await verifyAfdianSign(order, data.sign))) {
+    return json({ ec: 400, em: 'sign invalid' }, 400);
+  }
+  const eventId = `afdian:${order.out_trade_no}`;
+  const seen = await env.DB.prepare('SELECT out_trade_no FROM webhook_events WHERE out_trade_no = ?')
+    .bind(eventId).first();
+  if (seen) return json({ ec: 200, em: '' });
+
+  const candidates = [order.custom_order_id, order.remark, order.address_person]
+    .flatMap(v => String(v || '').split(/[^a-zA-Z0-9_\u4e00-\u9fff]+/))
+    .map(v => normalizeUsername(v))
+    .filter(v => v.length >= 3 && v.length <= 24);
+  let user = null;
+  for (const name of [...new Set(candidates)]) {
+    user = await findUserByUsername(env, name);
+    if (user) break;
+  }
+  const now = Date.now();
+  if (!user) {
+    await env.DB.prepare(
+      'INSERT OR REPLACE INTO webhook_events (out_trade_no, processed_at, result) VALUES (?, ?, ?)'
+    ).bind(eventId, now, 'afdian_no_user').run();
+    return json({ ec: 200, em: '' });
+  }
+  await env.DB.prepare('UPDATE users SET unlocked = 1 WHERE id = ?').bind(user.id).run();
+  await env.DB.prepare(
+    'INSERT OR REPLACE INTO webhook_events (out_trade_no, processed_at, result) VALUES (?, ?, ?)'
+  ).bind(eventId, now, 'afdian_unlocked').run();
+  return json({ ec: 200, em: '' });
+}
+
 export async function handleRequest(request, env) {
   if (request.method === 'OPTIONS') {
     return withCors(request, env, new Response(null, { status: 204 }));
@@ -533,6 +611,8 @@ export async function handleRequest(request, env) {
       response = await handleOrderStatus(request, env);
     } else if (path === '/api/redeem' && request.method === 'POST') {
       response = await handleRedeem(request, env);
+    } else if (path === '/api/afdian/webhook' && request.method === 'POST') {
+      response = await handleAfdianWebhook(request, env);
     } else if (path === '/api/mbd/webhook' && request.method === 'POST') {
       response = await handleWebhook(request, env);
     } else if (path === '/pay/go' && request.method === 'GET') {
